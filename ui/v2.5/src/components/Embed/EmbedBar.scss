@@ -96,6 +96,8 @@ body.feed-immersive .embed-bar { left: 0; }
     color: #fff;
   }
 }
+/* A mouse has no thumb to reach for: the corner, under Feed. */
+@media (pointer: fine) { .embed-close { left: auto; right: -6px; } }
 
 /* iOS extends a selection from a non-selectable button to the nearest
    selectable text or ancestor, so quick taps on the like picked the page. */

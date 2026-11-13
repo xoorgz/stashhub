@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Framed in another app on a computer, the close sits in the top right corner under Feed.
 * Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
 
 ### stashhub v1.4.44
