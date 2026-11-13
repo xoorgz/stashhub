@@ -159,7 +159,7 @@ export const NewIcon: React.FC = () => (
 );
 
 export const ShuffleIcon: React.FC = () => (
-  <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22" />
     <path d="m18 2 4 4-4 4" />
     <path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2" />
