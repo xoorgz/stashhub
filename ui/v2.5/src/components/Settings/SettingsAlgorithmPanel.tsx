@@ -406,6 +406,13 @@ export const SettingsAlgorithmPanel: React.FC = () => {
           checked={ui.showFeedNewFilter ?? false}
           onChange={(v) => saveUI({ showFeedNewFilter: v })}
         />
+        <BooleanSetting
+          id="show-feed-random-filter"
+          heading="Show random filter"
+          subHeading="Adds RANDOM after the tag filters: every video in random order, ignoring the feed algorithm and learned preferences."
+          checked={ui.showFeedRandomFilter ?? false}
+          onChange={(v) => saveUI({ showFeedRandomFilter: v })}
+        />
       </SettingSection>
 
       <SettingSection heading="Feed algorithm">

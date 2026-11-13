@@ -317,10 +317,12 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
   let ccActive = false;
   let toyActive = false;
   let newActive = false;
+  let randomActive = false;
   try {
     ccActive = localStorage.getItem("feed.filter.cc") === "1";
     toyActive = localStorage.getItem("feed.filter.toy") === "1";
     newActive = localStorage.getItem("feed.filter.new") === "1";
+    randomActive = localStorage.getItem("feed.filter.random") === "1";
   } catch {
     /* ignore */
   }
@@ -423,6 +425,15 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
       8,
       Math.ceil(targetCount * (totalWeight > 0 ? weight / totalWeight : 0) * over)
     );
+
+  // RANDOM skips the buckets and every learned preference: the whole library, shuffled.
+  if (randomActive) {
+    const ids = await fetchBucketStrict({
+      filter: { per_page: -1, sort: seed },
+      sceneFilter: {},
+    });
+    return ids.filter((id) => !exclude.has(id)).slice(0, targetCount);
+  }
 
   // Recently-played exclude runs as its own query, not a per-bucket filter:
   // GQL Int/Time filters don't compose with OR and NULL must stay eligible.

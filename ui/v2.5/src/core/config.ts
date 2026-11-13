@@ -45,6 +45,8 @@ export interface IUIConfig {
 
   // stashhub: NEW chip in the feed top bar, takes the funscript chip's slot
   showFeedNewFilter?: boolean;
+  // stashhub: RANDOM chip after the tag chips, the whole library shuffled
+  showFeedRandomFilter?: boolean;
 
   showChildTagContent?: boolean;
   showChildStudioContent?: boolean;

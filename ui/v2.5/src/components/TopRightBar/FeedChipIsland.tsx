@@ -7,7 +7,7 @@ import {
   loadAlgorithmSettings,
 } from "../Settings/SettingsAlgorithmPanel";
 import { FilterChipIcon } from "../Feed/feedIcons";
-import { CcOnIcon, InteractiveIcon, NewIcon } from "../Feed/icons";
+import { CcOnIcon, InteractiveIcon, NewIcon, ShuffleIcon } from "../Feed/icons";
 
 // Per-device active state lives in localStorage. The feed listens for
 // the same event the settings panel fires so it can rebuild the queue
@@ -19,6 +19,7 @@ export const ACTIVE_EVENT = "stashhub:feed-chip-active-changed";
 const CC_KEY = "feed.filter.cc";
 const TOY_KEY = "feed.filter.toy";
 export const NEW_KEY = "feed.filter.new";
+const RANDOM_KEY = "feed.filter.random";
 
 export function readFlag(key: string): boolean {
   try {
@@ -66,8 +67,15 @@ export const FeedChipIsland: React.FC = () => {
   const [ccOn, setCcOn] = useState<boolean>(() => readFlag(CC_KEY));
   const [toyOn, setToyOn] = useState<boolean>(() => readFlag(TOY_KEY));
   const [newOn, setNewOn] = useState<boolean>(() => readFlag(NEW_KEY));
+  const [randomOn, setRandomOn] = useState<boolean>(() => readFlag(RANDOM_KEY));
   const { configuration } = useContext(ConfigurationContext);
   const showNew = configuration?.ui?.showFeedNewFilter ?? false;
+  const showRandom = configuration?.ui?.showFeedRandomFilter ?? false;
+
+  // A hidden RANDOM must not keep shuffling the feed.
+  useEffect(() => {
+    if (!showRandom && readFlag(RANDOM_KEY)) writeFlag(RANDOM_KEY, false);
+  }, [showRandom]);
 
   // NEW takes the funscript chip's slot, so the hidden one must not keep filtering.
   useEffect(() => {
@@ -83,7 +91,10 @@ export const FeedChipIsland: React.FC = () => {
 
   // Also fired by the feed's empty-state reset button.
   useEffect(() => {
-    const sync = () => setNewOn(readFlag(NEW_KEY));
+    const sync = () => {
+      setNewOn(readFlag(NEW_KEY));
+      setRandomOn(readFlag(RANDOM_KEY));
+    };
     window.addEventListener(ACTIVE_EVENT, sync);
     return () => window.removeEventListener(ACTIVE_EVENT, sync);
   }, []);
@@ -97,6 +108,9 @@ export const FeedChipIsland: React.FC = () => {
   }, []);
   const toggleNew = useCallback(() => {
     writeFlag(NEW_KEY, !readFlag(NEW_KEY));
+  }, []);
+  const toggleRandom = useCallback(() => {
+    writeFlag(RANDOM_KEY, !readFlag(RANDOM_KEY));
   }, []);
   const toggleToy = useCallback(() => {
     setToyOn((prev) => {
@@ -212,6 +226,21 @@ export const FeedChipIsland: React.FC = () => {
           </button>
         );
       })}
+      {showRandom && (
+        <button
+          type="button"
+          className={`feed-chip-island-btn${randomOn ? " is-active" : ""}`}
+          title="All videos in random order"
+          aria-label="All videos in random order"
+          aria-pressed={randomOn}
+          onClick={(e) => {
+            e.preventDefault();
+            toggleRandom();
+          }}
+        >
+          <ShuffleIcon />
+        </button>
+      )}
     </div>
   );
 };

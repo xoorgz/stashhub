@@ -1,3 +1,7 @@
+### stashhub v1.5.0
+
+* Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
+
 ### stashhub v1.4.44
 
 * Framed in another app, stashhub shows a bottom bar on the feed as wide as the video (skip 10 seconds, mute, picture in picture, NEW), a large like button at the video's bottom left and a close at the top left. Taps there never start an iOS text selection.
