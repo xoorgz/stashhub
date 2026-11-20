@@ -1571,6 +1571,18 @@ const FeedItem: React.FC<FeedItemProps> = ({
     [likeAt]
   );
 
+  // Shift, or the app around a framed feed, likes the tile on screen.
+  useEffect(() => {
+    const item = itemRef.current;
+    if (!item) return;
+    const onLikeRequest = () => {
+      const r = item.querySelector(".feed-float-like, .feed-like-btn")?.getBoundingClientRect();
+      likeAt(r ? r.left + r.width / 2 : window.innerWidth / 2, r ? r.top + r.height / 2 : window.innerHeight / 2);
+    };
+    item.addEventListener("feed-like-request", onLikeRequest);
+    return () => item.removeEventListener("feed-like-request", onLikeRequest);
+  }, [likeAt]);
+
   const [oCooldownUntil, setOCooldownUntil] = useState<number>(() =>
     getLastOAt(scene.id) + O_COOLDOWN_MS
   );
@@ -2928,8 +2940,19 @@ export const Feed: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let shiftAlone = false;
+    const like = () => currentVisibleRef.current?.dispatchEvent(new CustomEvent("feed-like-request"));
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.key === "Shift" && shiftAlone) like();
+      shiftAlone = false;
+    }
+    function onMessage(e: MessageEvent) {
+      if (e.source === window.parent && e.data?.stashhub === "like") like();
+    }
     function onKey(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName ?? "";
+      if (e.key !== "Shift") shiftAlone = false;
+      else if (!e.repeat) shiftAlone = tag !== "INPUT" && tag !== "TEXTAREA";
       if (tag === "INPUT" || tag === "TEXTAREA") return;
 
       // Cmd/Ctrl with plus, minus or zero zooms the picture instead of the
@@ -3008,7 +3031,13 @@ export const Feed: React.FC = () => {
       }
     }
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keyup", onKeyUp);
+    window.addEventListener("message", onMessage);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   const scrollBy = useCallback((dir: 1 | -1) => {
