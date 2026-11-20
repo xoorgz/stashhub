@@ -41,10 +41,11 @@ html.is-compact {
 @media (max-width: 640px) { .embed-bar { left: 56px; } }
 body.feed-immersive .embed-bar { left: 0; }
 @media (prefers-reduced-motion: reduce) { .embed-bar { transition: none; } }
-/* A computer seeks and mutes from the keyboard; the feed takes the whole height. */
+/* A computer seeks, mutes and likes from the keyboard; the feed takes the whole height. */
 @media (pointer: fine) {
   html.is-embedded { --embed-bar-h: 0px; }
-  .embed-bar { display: none; }
+  /* Shift likes on a computer, so the big floating heart goes too. */
+  .embed-bar, .feed-float-like { display: none; }
 }
 
 .embed-bar-pill {

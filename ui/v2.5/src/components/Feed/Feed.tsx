@@ -1553,7 +1553,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
       setLiking(true);
       window.setTimeout(() => setLiking(false), 600);
       onSpawnHearts(x, y, 5);
-      reportWatch({ type: "like", scene: scene.id });
+      reportWatch({ type: "like", scene: scene.id, t: itemRef.current?.querySelector("video")?.currentTime ?? 0 });
 
       bumpLike(scene.id).then((next) => {
         setLikeCount(next);
@@ -1600,6 +1600,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
       window.setTimeout(() => setOing(false), 600);
       setOCount((c) => c + 1);
       setLastOAt(scene.id, now);
+      reportWatch({ type: "o", scene: scene.id, t: itemRef.current?.querySelector("video")?.currentTime ?? 0 });
       setOCooldownUntil(now + O_COOLDOWN_MS);
       // Splash on a wide area, burst from the button, plus secondary bursts
       // around the viewport centre so it feels like the whole screen reacts.
@@ -2435,7 +2436,36 @@ export const Feed: React.FC = () => {
       reportWatch({ type: changed ? "scene" : "state", scene, t: v?.currentTime ?? 0,
         dur: Number.isFinite(v?.duration) ? v?.duration : 0, paused: v?.paused ?? true });
     }, WATCH_TICK_MS);
-    return () => window.clearInterval(tick);
+
+    // The viewer's hands on the player: media events do not bubble, so they are caught on the way down.
+    const lastT = new WeakMap<HTMLVideoElement, number>();
+    let lastMuted: boolean | null = null;
+    const onMedia = (e: Event) => {
+      const v = e.target as HTMLVideoElement;
+      const item = currentVisibleRef.current;
+      const scene = item?.dataset.sceneId;
+      if (!scene || !(v instanceof HTMLVideoElement) || v.closest(".feed-item") !== item) return;
+      const t = v.currentTime;
+      const dur = Number.isFinite(v.duration) ? v.duration : 0;
+      if (e.type === "timeupdate") {
+        lastT.set(v, t);
+      } else if (e.type === "seeked") {
+        const from = lastT.get(v) ?? 0;
+        lastT.set(v, t);
+        reportWatch({ type: dur && from > dur - 2 && t < 1 ? "loop" : "seek", scene, from, t, dur });
+      } else if (e.type === "volumechange") {
+        if (v.muted !== lastMuted) reportWatch({ type: "mute", scene, muted: v.muted, t });
+        lastMuted = v.muted;
+      } else {
+        reportWatch({ type: e.type, scene, t, dur });
+      }
+    };
+    const MEDIA = ["timeupdate", "seeked", "play", "pause", "volumechange"];
+    MEDIA.forEach((n) => document.addEventListener(n, onMedia, true));
+    return () => {
+      window.clearInterval(tick);
+      MEDIA.forEach((n) => document.removeEventListener(n, onMedia, true));
+    };
   }, []);
   useEffect(() => {
     sessionStorage.setItem(CAPTIONS_KEY, captionsOn ? "1" : "0");

@@ -24,10 +24,18 @@ export const reportWatch = (msg: Record<string, unknown>) => {
 if (EMBEDDED) {
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent) return;
-    if (e.data?.stashhub === "report") reportTo = e.origin;
+    // Only while the app asks, i.e. while it is watching along; off stops every report.
+    if (e.data?.stashhub === "report") reportTo = e.data.on === false ? null : e.origin;
     // Shrunk to a small window: the video and the feed's own rail only.
     if (e.data?.stashhub === "compact") document.documentElement.classList.toggle("is-compact", !!e.data.on);
   });
+  // Every other button pressed; the like, O and mute report themselves with more detail.
+  document.addEventListener("click", (e) => {
+    const el = (e.target as Element | null)?.closest("button, a, [role=button]");
+    if (!reportTo || !el || el.closest(".feed-like-btn, .feed-float-like, .feed-o-btn, .feed-mute-toggle")) return;
+    const label = (el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent || "").trim().replace(/\s+/g, " ");
+    if (label) reportWatch({ type: "click", label });
+  }, true);
 }
 
 /** Asks the feed to act on the video on screen. Dispatched inside the click,
@@ -73,6 +81,8 @@ export const EmbedClose: React.FC = () =>
 export const EmbedBar: React.FC = () => {
   const { pathname } = useLocation();
   const onFeed = pathname === "/" || pathname.startsWith("/feed/");
+  const section = onFeed ? "feed" : pathname.split("/")[1] || "feed";
+  useEffect(() => reportWatch({ type: "nav", path: section }), [section]);
   const { configuration } = useContext(ConfigurationContext);
   const showNew = configuration?.ui?.showFeedNewFilter ?? false;
   const [newOn, setNewOn] = useState(() => readFlag(NEW_KEY));
