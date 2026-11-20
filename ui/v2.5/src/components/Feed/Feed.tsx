@@ -2482,10 +2482,11 @@ export const Feed: React.FC = () => {
     (async () => {
       const viewed = getViewed();
       // Deep link in: pretty form /feed/:id wins; legacy /?scene=ID for
-      // backward compat with anything already shared.
+      // backward compat with anything already shared. Matched at the end of the
+      // path, since a framing app's proxy puts its own prefix in front.
       let urlScene = "";
       try {
-        const m = window.location.pathname.match(/^\/feed\/(\d+)/);
+        const m = window.location.pathname.match(/\/feed\/(\d+)\/?$/);
         if (m) urlScene = m[1];
         else urlScene = new URLSearchParams(window.location.search).get("scene") || "";
       } catch { /* ignore */ }
@@ -2557,7 +2558,7 @@ export const Feed: React.FC = () => {
     // bar reliably, iOS Safari included. Only fire on an actual scene change.
     try {
       const target = `/feed/${sceneId}`;
-      if (window.location.pathname !== target) {
+      if (!window.location.pathname.endsWith(target)) {
         const url = target + window.location.search;
         if (navPopRef.current) {
           window.history.replaceState(null, "", url);
@@ -2598,7 +2599,7 @@ export const Feed: React.FC = () => {
   // Back/forward: scroll the feed to the scene named in the URL.
   useEffect(() => {
     function onPop() {
-      const m = window.location.pathname.match(/^\/feed\/(\d+)/);
+      const m = window.location.pathname.match(/\/feed\/(\d+)\/?$/);
       if (!m) return;
       const track = trackRef.current;
       if (!track) return;
