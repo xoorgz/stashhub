@@ -2,6 +2,7 @@
 
 * Framed in another app on a computer, the close sits in the top right corner under Feed and the bottom bar is hidden.
 * Feed: Shift likes the video on screen, also from an app the feed is framed in.
+* Framed in another app: Escape closes it, the app can drive the feed (skip, next, mute) and shrink it to a compact view, and on request it reports what plays.
 * Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
 
 ### stashhub v1.4.44

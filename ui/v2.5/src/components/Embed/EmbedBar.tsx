@@ -16,11 +16,27 @@ export const EMBEDDED = (() => {
 // Before the first render, so the feed measures its tiles at the framed height.
 if (EMBEDDED) document.documentElement.classList.add("is-embedded");
 
+/** Origin of the app around stashhub once it asks for what plays; nothing is sent before. */
+let reportTo: string | null = null;
+export const reportWatch = (msg: Record<string, unknown>) => {
+  if (reportTo) window.parent.postMessage({ stashhub: "watch", ...msg }, reportTo);
+};
+if (EMBEDDED) {
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent) return;
+    if (e.data?.stashhub === "report") reportTo = e.origin;
+    // Shrunk to a small window: the video and the feed's own rail only.
+    if (e.data?.stashhub === "compact") document.documentElement.classList.toggle("is-compact", !!e.data.on);
+  });
+}
+
 /** Asks the feed to act on the video on screen. Dispatched inside the click,
  *  so picture-in-picture and unmuting keep the tap's user activation. */
 export const FEED_COMMAND_EVENT = "stashhub:feed-command";
 export const FEED_MUTED_EVENT = "stashhub:feed-muted";
 export type FeedCommand = "back10" | "fwd10" | "mute" | "pip";
+const FEED_COMMANDS: readonly string[] = ["back10", "fwd10", "mute", "pip"];
+export const isFeedCommand = (c: unknown): c is FeedCommand => FEED_COMMANDS.includes(c as string);
 
 const command = (cmd: FeedCommand) =>
   document.dispatchEvent(new CustomEvent(FEED_COMMAND_EVENT, { detail: { cmd } }));

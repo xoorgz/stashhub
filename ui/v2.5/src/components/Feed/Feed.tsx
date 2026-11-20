@@ -50,7 +50,7 @@ import {
 } from "src/hooks/FastMode/videoCache";
 import { ConfigurationContext } from "src/hooks/Config";
 import { TITLE, TITLE_SEPARATOR } from "src/hooks/title";
-import { EMBEDDED, FEED_COMMAND_EVENT, FEED_MUTED_EVENT, FeedCommand } from "../Embed/EmbedBar";
+import { EMBEDDED, FEED_COMMAND_EVENT, FEED_MUTED_EVENT, FeedCommand, isFeedCommand, reportWatch } from "../Embed/EmbedBar";
 import "./Feed.scss";
 
 const VIEWED_KEY = "feed.viewedIds";
@@ -595,6 +595,10 @@ interface FeedItemProps {
   immersive: boolean;
   onToggleImmersive: () => void;
 }
+
+// Scene changes reach a watching app within a tick; a steady scene reports its position less often.
+const WATCH_TICK_MS = 2000;
+const WATCH_STATE_MS = 15000;
 
 const FeedItem: React.FC<FeedItemProps> = ({
   scene,
@@ -1549,6 +1553,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
       setLiking(true);
       window.setTimeout(() => setLiking(false), 600);
       onSpawnHearts(x, y, 5);
+      reportWatch({ type: "like", scene: scene.id });
 
       bumpLike(scene.id).then((next) => {
         setLikeCount(next);
@@ -2414,6 +2419,24 @@ export const Feed: React.FC = () => {
       document.documentElement.style.removeProperty("--feed-pillar");
     };
   }, []);
+  // What plays, for an app that asked (reportWatch sends nothing until then).
+  useEffect(() => {
+    if (!EMBEDDED) return;
+    let last = "", lastAt = 0;
+    const tick = window.setInterval(() => {
+      const item = currentVisibleRef.current;
+      const scene = item?.dataset.sceneId;
+      if (!scene) return;
+      const v = item.querySelector<HTMLVideoElement>("video");
+      const changed = scene !== last;
+      if (!changed && Date.now() - lastAt < WATCH_STATE_MS) return;
+      last = scene;
+      lastAt = Date.now();
+      reportWatch({ type: changed ? "scene" : "state", scene, t: v?.currentTime ?? 0,
+        dur: Number.isFinite(v?.duration) ? v?.duration : 0, paused: v?.paused ?? true });
+    }, WATCH_TICK_MS);
+    return () => window.clearInterval(tick);
+  }, []);
   useEffect(() => {
     sessionStorage.setItem(CAPTIONS_KEY, captionsOn ? "1" : "0");
   }, [captionsOn]);
@@ -2946,8 +2969,14 @@ export const Feed: React.FC = () => {
       if (e.key === "Shift" && shiftAlone) like();
       shiftAlone = false;
     }
+    // The app around a framed feed: Shift there likes, its shortcuts drive the feed.
     function onMessage(e: MessageEvent) {
-      if (e.source === window.parent && e.data?.stashhub === "like") like();
+      if (e.source !== window.parent) return;
+      const d = e.data;
+      if (d?.stashhub === "like") like();
+      if (d?.stashhub !== "cmd") return;
+      if (d.cmd === "next" || d.cmd === "prev") scrollByRef.current(d.cmd === "next" ? 1 : -1);
+      else if (isFeedCommand(d.cmd)) document.dispatchEvent(new CustomEvent(FEED_COMMAND_EVENT, { detail: { cmd: d.cmd } }));
     }
     function onKey(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName ?? "";
@@ -3026,6 +3055,9 @@ export const Feed: React.FC = () => {
           try {
             localStorage.setItem(IMMERSIVE_KEY, "0");
           } catch { /* ignore */ }
+        } else if (EMBEDDED && !document.fullscreenElement) {
+          // Nothing left to leave inside the feed: Escape closes the app's Stash view.
+          window.parent.postMessage({ stashhub: "close" }, "*");
         }
         exitFullscreen();
       }

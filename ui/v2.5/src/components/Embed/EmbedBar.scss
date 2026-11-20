@@ -10,6 +10,11 @@ html.is-embedded {
 
 /* Spans the video: right of the side nav like the feed (SideNav.scss breakpoints),
    inset by the picture's side bars, edge to edge in full view. */
+html.is-compact {
+  .sidenav, .topright-island-row { display: none !important; }
+  .feed-root { left: 0 !important; width: 100% !important; }
+}
+
 /* Quick taps must never start a text selection or the copy/paste callout. */
 .embed-bar, .embed-close {
   -webkit-user-select: none;
