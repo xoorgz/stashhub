@@ -311,10 +311,17 @@
 }
 /* JS adds .meta-faded to .feed-item after 10s. Hover overrides back to visible. */
 .feed-item.meta-faded .feed-meta { opacity: 0; }
-.feed-video-wrap:hover .feed-meta { opacity: 1 !important; }
+/* Hover only where a pointer hovers: iOS keeps :hover after a tap, which held the meta up for good. */
+@media (hover: hover) { .feed-video-wrap:hover .feed-meta { opacity: 1 !important; } }
 /* Progress bar fades with the meta, and comes back on hover. */
 .feed-item.meta-faded .feed-progress { opacity: 0; }
-.feed-video-wrap:hover .feed-progress { opacity: 1 !important; }
+@media (hover: hover) { .feed-video-wrap:hover .feed-progress { opacity: 1 !important; } }
+/* Touch: the side buttons and the big heart fade with the meta, a second after the last tap. */
+@media (pointer: coarse) {
+  .feed-actions, .feed-float-like { transition: opacity 0.3s ease; }
+  .feed-item.meta-faded .feed-actions,
+  .feed-item.meta-faded .feed-float-like { opacity: 0; }
+}
 .feed-title {
   font-weight: 500;
   font-size: 18px;

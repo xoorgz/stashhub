@@ -596,6 +596,10 @@ interface FeedItemProps {
   onToggleImmersive: () => void;
 }
 
+// On a phone the overlay gets out of the way fast and a tap brings it back.
+const TOUCH = window.matchMedia("(pointer: coarse)").matches;
+const META_FADE_MS = TOUCH ? 1000 : 10000;
+
 // Scene changes reach a watching app within a tick; a steady scene reports its position less often.
 const WATCH_TICK_MS = 2000;
 const WATCH_STATE_MS = 15000;
@@ -2711,7 +2715,7 @@ export const Feed: React.FC = () => {
       if (prev) window.clearTimeout(prev);
       const t = window.setTimeout(() => {
         item.classList.add("meta-faded");
-      }, 10000);
+      }, META_FADE_MS);
       fadeTimers.set(item, t);
     }
 
@@ -2720,11 +2724,22 @@ export const Feed: React.FC = () => {
     // buttons fade too, there was no way to get them back short of changing
     // scene. Passive and non-capturing, so it never interferes with the taps
     // the buttons and the scrubber already handle.
+    // On touch the rail fades too; a tap on a faded button only brings it back.
+    let pressedFaded = false;
     function revealOnPress() {
       const item = currentVisibleRef.current;
+      pressedFaded = !!item?.classList.contains("meta-faded");
       if (item) showMetaAndScheduleFade(item);
     }
+    function swallowFadedTap(e: MouseEvent) {
+      if (!TOUCH || !pressedFaded) return;
+      if ((e.target as Element | null)?.closest(".feed-actions, .feed-float-like")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
     track.addEventListener("pointerdown", revealOnPress, { passive: true });
+    track.addEventListener("click", swallowFadedTap, true);
 
     function ensureNeighborSrcs(activeItem: HTMLDivElement) {
       // Prime active + N ahead with preload="auto" so a swipe-down has no buffer
@@ -2942,6 +2957,7 @@ export const Feed: React.FC = () => {
       if (settleTimer != null) window.clearTimeout(settleTimer);
       if (primeRaf != null) window.cancelAnimationFrame(primeRaf);
       track.removeEventListener("pointerdown", revealOnPress);
+      track.removeEventListener("click", swallowFadedTap, true);
       io.disconnect();
     };
   }, [scenes, muted, loadMore, persistCurrent, syncPictureBox]);
