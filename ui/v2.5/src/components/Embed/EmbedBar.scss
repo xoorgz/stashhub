@@ -36,6 +36,11 @@ html.is-embedded {
 @media (max-width: 640px) { .embed-bar { left: 56px; } }
 body.feed-immersive .embed-bar { left: 0; }
 @media (prefers-reduced-motion: reduce) { .embed-bar { transition: none; } }
+/* A computer seeks and mutes from the keyboard; the feed takes the whole height. */
+@media (pointer: fine) {
+  html.is-embedded { --embed-bar-h: 0px; }
+  .embed-bar { display: none; }
+}
 
 .embed-bar-pill {
   display: flex;
