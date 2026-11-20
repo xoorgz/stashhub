@@ -21,13 +21,53 @@ let reportTo: string | null = null;
 export const reportWatch = (msg: Record<string, unknown>) => {
   if (reportTo) window.parent.postMessage({ stashhub: "watch", ...msg }, reportTo);
 };
+/** The app around stashhub, learned from its first message; the chip mirror goes there. */
+let hostOrigin: string | null = null;
+const ISLAND = ".topright-island-row";
+const CHIPS = ".feed-chip-island .feed-chip-island-btn";
+
+/** The filter chips and where their row sits, so the app can mirror them in its
+ *  own bar (small window) or line its buttons up beside them (full screen). */
+let chipsQueued = false;
+const postChips = () => {
+  chipsQueued = false;
+  if (!hostOrigin) return;
+  const row = document.querySelector(ISLAND)?.getBoundingClientRect();
+  const chips = Array.from(document.querySelectorAll<HTMLButtonElement>(CHIPS)).map((b) => ({
+    title: b.getAttribute("title") || "",
+    active: b.getAttribute("aria-pressed") === "true",
+    icon: b.innerHTML,
+  }));
+  const msg = { stashhub: "chips", chips,
+    row: row && row.width ? { left: Math.round(row.left), top: Math.round(row.top), height: Math.round(row.height) } : null };
+  // The feed changes classes all the time; only a real change goes out.
+  const sig = JSON.stringify(msg);
+  if (sig === lastChips) return;
+  lastChips = sig;
+  window.parent.postMessage(msg, hostOrigin);
+};
+let lastChips = "";
+const queueChips = () => {
+  if (chipsQueued) return;
+  chipsQueued = true;
+  requestAnimationFrame(postChips);
+};
+
 if (EMBEDDED) {
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent) return;
+    if (!hostOrigin) {
+      hostOrigin = e.origin;
+      new MutationObserver(queueChips).observe(document.body,
+        { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-pressed", "class"] });
+      window.addEventListener("resize", queueChips);
+    }
+    if (e.data?.stashhub === "chip") document.querySelectorAll<HTMLButtonElement>(CHIPS)[Number(e.data.index)]?.click();
     // Only while the app asks, i.e. while it is watching along; off stops every report.
     if (e.data?.stashhub === "report") reportTo = e.data.on === false ? null : e.origin;
     // Shrunk to a small window: the video and the feed's own rail only.
     if (e.data?.stashhub === "compact") document.documentElement.classList.toggle("is-compact", !!e.data.on);
+    queueChips();
   });
   // Every other button pressed; the like, O and mute report themselves with more detail.
   document.addEventListener("click", (e) => {
