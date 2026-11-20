@@ -45,7 +45,8 @@ body.feed-immersive .embed-bar { left: 0; }
 @media (pointer: fine) {
   html.is-embedded { --embed-bar-h: 0px; }
   /* Shift likes on a computer, so the big floating heart goes too. */
-  .embed-bar, .feed-float-like { display: none; }
+  /* html prefix: the heart's own display: flex sits later in this file. */
+  .embed-bar, html.is-embedded .feed-float-like { display: none; }
 }
 
 .embed-bar-pill {
