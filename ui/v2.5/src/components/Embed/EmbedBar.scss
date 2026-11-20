@@ -12,8 +12,10 @@ html.is-embedded {
    inset by the picture's side bars, edge to edge in full view. */
 html.is-compact {
   --embed-bar-h: 0px;
-  /* The app's own bar carries the chips and buttons; the heart stays on the rail. */
-  .sidenav, .topright-island-row, .embed-bar, .feed-float-like { display: none !important; }
+  /* The app's own bar carries the chips and buttons. */
+  .sidenav, .topright-island-row, .embed-bar { display: none !important; }
+  /* The big heart stays for the thumb (a mouse has Shift), a size down to fit. */
+  .feed-float-like { width: 48px; height: 48px; margin: 0 0 2px 8px; svg { width: 24px; height: 24px; } }
   .feed-root { left: 0 !important; width: 100% !important; }
 }
 
