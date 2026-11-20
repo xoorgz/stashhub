@@ -11,7 +11,9 @@ html.is-embedded {
 /* Spans the video: right of the side nav like the feed (SideNav.scss breakpoints),
    inset by the picture's side bars, edge to edge in full view. */
 html.is-compact {
-  .sidenav, .topright-island-row { display: none !important; }
+  --embed-bar-h: 0px;
+  /* The app's own bar carries the chips and buttons; the heart stays on the rail. */
+  .sidenav, .topright-island-row, .embed-bar, .feed-float-like { display: none !important; }
   .feed-root { left: 0 !important; width: 100% !important; }
 }
 

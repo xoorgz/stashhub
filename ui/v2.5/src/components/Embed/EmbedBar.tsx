@@ -23,6 +23,9 @@ export const reportWatch = (msg: Record<string, unknown>) => {
 };
 /** The app around stashhub, learned from its first message; the chip mirror goes there. */
 let hostOrigin: string | null = null;
+/** The app can shrink stashhub into a small window of its own (it says so on load). */
+let canShrink = false;
+const CAPS_EVENT = "stashhub:caps";
 const ISLAND = ".topright-island-row";
 const CHIPS = ".feed-chip-island .feed-chip-island-btn";
 
@@ -63,6 +66,10 @@ if (EMBEDDED) {
       window.addEventListener("resize", queueChips);
     }
     if (e.data?.stashhub === "chip") document.querySelectorAll<HTMLButtonElement>(CHIPS)[Number(e.data.index)]?.click();
+    if (e.data?.stashhub === "caps") {
+      canShrink = !!e.data.shrink;
+      window.dispatchEvent(new Event(CAPS_EVENT));
+    }
     // Only while the app asks, i.e. while it is watching along; off stops every report.
     if (e.data?.stashhub === "report") reportTo = e.data.on === false ? null : e.origin;
     // Shrunk to a small window: the video and the feed's own rail only.
@@ -127,15 +134,19 @@ export const EmbedBar: React.FC = () => {
   const showNew = configuration?.ui?.showFeedNewFilter ?? false;
   const [newOn, setNewOn] = useState(() => readFlag(NEW_KEY));
   const [muted, setMuted] = useState(() => sessionStorage.getItem("feed.muted") !== "0");
+  const [shrink, setShrink] = useState(canShrink);
 
   useEffect(() => {
     const syncNew = () => setNewOn(readFlag(NEW_KEY));
     const syncMuted = (e: Event) => setMuted((e as CustomEvent<boolean>).detail);
+    const syncCaps = () => setShrink(canShrink);
     window.addEventListener(ACTIVE_EVENT, syncNew);
     window.addEventListener(FEED_MUTED_EVENT, syncMuted);
+    window.addEventListener(CAPS_EVENT, syncCaps);
     return () => {
       window.removeEventListener(ACTIVE_EVENT, syncNew);
       window.removeEventListener(FEED_MUTED_EVENT, syncMuted);
+      window.removeEventListener(CAPS_EVENT, syncCaps);
     };
   }, []);
 
@@ -156,6 +167,8 @@ export const EmbedBar: React.FC = () => {
         {btn("Picture in picture", () => command("pip"),
           icon(<><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" /></>))}
         {showNew && btn("New videos only", () => writeFlag(NEW_KEY, !readFlag(NEW_KEY)), <NewIcon />, newOn)}
+        {shrink && btn("Small window", () => window.parent.postMessage({ stashhub: "shrink" }, hostOrigin ?? "*"),
+          icon(<><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M13 13h6v5h-6z" fill="currentColor" /><path d="M10 7 6 11M6 7.5V11h3.5" /></>))}
       </div>
     </nav>
   );
