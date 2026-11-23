@@ -8,6 +8,7 @@
 * Merging scenes keeps their likes and watch time.
 * Merge duplicates task in Settings, Tasks: keeps the best copy of each video with every play, like and tag, deletes the worse files. Has a dry run.
 * API: findScenesLikeFile tells whether the library already has a file, in any quality.
+* Fix deleting files with very long names.
 
 ### stashhub v1.4.44
 

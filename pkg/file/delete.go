@@ -2,10 +2,13 @@ package file
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/stashapp/stash/pkg/fsutil"
 	"github.com/stashapp/stash/pkg/logger"
@@ -13,7 +16,20 @@ import (
 	"github.com/stashapp/stash/pkg/txn"
 )
 
-const deleteFileSuffix = ".delete"
+const (
+	deleteFileSuffix = ".delete"
+	maxNameBytes     = 255
+)
+
+// markedPath is where a file waits for deletion. A name with no room for the
+// suffix gets a short hashed name in the same folder instead.
+func markedPath(path string) string {
+	if len(filepath.Base(path))+len(deleteFileSuffix) <= maxNameBytes {
+		return path + deleteFileSuffix
+	}
+	sum := sha1.Sum([]byte(filepath.Base(path)))
+	return filepath.Join(filepath.Dir(path), "."+hex.EncodeToString(sum[:])+deleteFileSuffix)
+}
 
 // RenamerRemover provides access to the Rename and Remove functions.
 type RenamerRemover interface {
@@ -157,14 +173,14 @@ func (d *Deleter) Rollback() {
 // of the errors encountered.
 func (d *Deleter) Commit() {
 	for _, f := range d.files {
-		if err := d.RenamerRemover.Remove(f + deleteFileSuffix); err != nil {
-			logger.Warnf("Error deleting file %q: %v", f+deleteFileSuffix, err)
+		if err := d.RenamerRemover.Remove(markedPath(f)); err != nil {
+			logger.Warnf("Error deleting file %q: %v", markedPath(f), err)
 		}
 	}
 
 	for _, f := range d.dirs {
-		if err := d.RenamerRemover.RemoveAll(f + deleteFileSuffix); err != nil {
-			logger.Warnf("Error deleting directory %q: %v", f+deleteFileSuffix, err)
+		if err := d.RenamerRemover.RemoveAll(markedPath(f)); err != nil {
+			logger.Warnf("Error deleting directory %q: %v", markedPath(f), err)
 		}
 	}
 
@@ -173,11 +189,11 @@ func (d *Deleter) Commit() {
 }
 
 func (d *Deleter) renameForDelete(path string) error {
-	return d.RenamerRemover.Rename(path, path+deleteFileSuffix)
+	return d.RenamerRemover.Rename(path, markedPath(path))
 }
 
 func (d *Deleter) renameForRestore(path string) error {
-	return d.RenamerRemover.Rename(path+deleteFileSuffix, path)
+	return d.RenamerRemover.Rename(markedPath(path), path)
 }
 
 func Destroy(ctx context.Context, destroyer models.FileDestroyer, f models.File, fileDeleter *Deleter, deleteFile bool) error {
