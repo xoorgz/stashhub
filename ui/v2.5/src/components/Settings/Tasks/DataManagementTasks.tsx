@@ -11,6 +11,7 @@ import {
   mutateMigrateSceneScreenshots,
   mutateMigrateBlobs,
   mutateOptimiseDatabase,
+  mutateMergeDuplicateScenes,
   mutateCleanGenerated,
 } from "src/core/StashService";
 import { useToast } from "src/hooks/Toast";
@@ -363,6 +364,19 @@ export const DataManagementTasks: React.FC<IDataManagementTasks> = ({
     }
   }
 
+  async function onMergeDuplicates(dryRun: boolean) {
+    try {
+      await mutateMergeDuplicateScenes(dryRun);
+      Toast.success(
+        dryRun
+          ? "Dry run started, see the log for what would change"
+          : "Merging duplicates, see the log for details"
+      );
+    } catch (e) {
+      Toast.error(e);
+    }
+  }
+
   async function onOptimiseDatabase() {
     try {
       await mutateOptimiseDatabase();
@@ -505,6 +519,26 @@ export const DataManagementTasks: React.FC<IDataManagementTasks> = ({
             onClick={() => onOptimiseDatabase()}
           >
             <FormattedMessage id="actions.optimise_database" />
+          </Button>
+        </Setting>
+
+        <Setting
+          heading="Merge duplicates"
+          subHeading="Finds copies of the same video, keeps the best quality one with all plays, likes and metadata of the others, and deletes the worse files."
+        >
+          <Button
+            id="mergeDuplicatesDryRun"
+            variant="secondary"
+            onClick={() => onMergeDuplicates(true)}
+          >
+            Dry run
+          </Button>
+          <Button
+            id="mergeDuplicates"
+            variant="danger"
+            onClick={() => onMergeDuplicates(false)}
+          >
+            Merge
           </Button>
         </Setting>
       </SettingSection>

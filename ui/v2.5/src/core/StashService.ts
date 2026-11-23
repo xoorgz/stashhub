@@ -2825,6 +2825,12 @@ export const mutateAnonymiseDatabase = (input: GQL.AnonymiseDatabaseInput) =>
     variables: { input },
   });
 
+export const mutateMergeDuplicateScenes = (dryRun: boolean) =>
+  client.mutate<GQL.MergeDuplicateScenesMutation>({
+    mutation: GQL.MergeDuplicateScenesDocument,
+    variables: { input: { dry_run: dryRun } },
+  });
+
 export const mutateOptimiseDatabase = () =>
   client.mutate<GQL.OptimiseDatabaseMutation>({
     mutation: GQL.OptimiseDatabaseDocument,

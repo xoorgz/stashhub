@@ -12,6 +12,7 @@ import (
 	"github.com/stashapp/stash/internal/manager/config"
 	"github.com/stashapp/stash/internal/manager/task"
 	"github.com/stashapp/stash/pkg/logger"
+	"github.com/stashapp/stash/pkg/utils"
 )
 
 func (r *mutationResolver) MetadataScan(ctx context.Context, input manager.ScanMetadataInput) (string, error) {
@@ -175,6 +176,18 @@ func (r *mutationResolver) AnonymiseDatabase(ctx context.Context, input Anonymis
 	}
 
 	return nil, nil
+}
+
+func (r *mutationResolver) MergeDuplicateScenes(ctx context.Context, input MergeDuplicateScenesInput) (string, error) {
+	in := manager.MergeDuplicatesInput{Distance: 10, DurationDiff: 5, DryRun: utils.IsTrue(input.DryRun)}
+	if input.Distance != nil {
+		in.Distance = *input.Distance
+	}
+	if input.DurationDiff != nil {
+		in.DurationDiff = *input.DurationDiff
+	}
+	jobID := manager.GetInstance().MergeDuplicates(ctx, in)
+	return strconv.Itoa(jobID), nil
 }
 
 func (r *mutationResolver) OptimiseDatabase(ctx context.Context) (string, error) {

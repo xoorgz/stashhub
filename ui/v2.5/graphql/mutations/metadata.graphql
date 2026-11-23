@@ -50,6 +50,10 @@ mutation AnonymiseDatabase($input: AnonymiseDatabaseInput!) {
   anonymiseDatabase(input: $input)
 }
 
+mutation MergeDuplicateScenes($input: MergeDuplicateScenesInput!) {
+  mergeDuplicateScenes(input: $input)
+}
+
 mutation OptimiseDatabase {
   optimiseDatabase
 }

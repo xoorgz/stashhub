@@ -472,6 +472,9 @@ type Mutation {
   "Optimises the database. Returns the job ID"
   optimiseDatabase: ID!
 
+  "Merges every set of duplicate scenes into its best copy and deletes the worse files. Returns the job ID"
+  mergeDuplicateScenes(input: MergeDuplicateScenesInput!): ID!
+
   "Reload scrapers"
   reloadScrapers: Boolean!
 

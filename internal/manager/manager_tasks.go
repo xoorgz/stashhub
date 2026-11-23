@@ -308,6 +308,17 @@ func (s *Manager) Clean(ctx context.Context, input CleanMetadataInput) int {
 	return s.JobManager.Add(ctx, "Cleaning...", &j)
 }
 
+func (s *Manager) MergeDuplicates(ctx context.Context, input MergeDuplicatesInput) int {
+	j := mergeDuplicatesJob{
+		repository:     s.Repository,
+		sceneService:   s.SceneService,
+		fileNamingAlgo: s.Config.GetVideoFileNamingAlgorithm(),
+		paths:          s.Paths,
+		input:          input,
+	}
+	return s.JobManager.Add(ctx, "Merging duplicate scenes...", &j)
+}
+
 func (s *Manager) OptimiseDatabase(ctx context.Context) int {
 	j := OptimiseDatabaseJob{
 		Optimiser: s.Database,

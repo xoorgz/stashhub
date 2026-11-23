@@ -6,6 +6,7 @@
 * Feed on a phone: title, side buttons and the big heart fade a second after the last tap and come back on the next one, which only reveals them.
 * Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
 * Merging scenes keeps their likes and watch time.
+* Merge duplicates task in Settings, Tasks: keeps the best copy of each video with every play, like and tag, deletes the worse files. Has a dry run.
 
 ### stashhub v1.4.44
 
