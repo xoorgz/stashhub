@@ -76,6 +76,61 @@ if (EMBEDDED) {
     if (e.data?.stashhub === "compact") document.documentElement.classList.toggle("is-compact", !!e.data.on);
     queueChips();
   });
+  // In the app's small window two fingers move and pinch the window itself; one finger stays the feed's.
+  const compact = () => document.documentElement.classList.contains("is-compact");
+  const toHost = (msg: Record<string, unknown>) => {
+    if (hostOrigin) window.parent.postMessage(msg, hostOrigin);
+  };
+  let spread: number | null = null;
+  const pair = (t: TouchList) => ({
+    x: (t[0].clientX + t[1].clientX) / 2,
+    y: (t[0].clientY + t[1].clientY) / 2,
+    d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1,
+  });
+  const claim = (e: Event) => {
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+  };
+  const twoFingers = { capture: true, passive: false };
+  window.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 2 || !compact()) return;
+    claim(e);
+    const p = pair(e.touches);
+    spread = p.d;
+    toHost({ stashhub: "gesture", phase: "start", x: p.x, y: p.y });
+  }, twoFingers);
+  window.addEventListener("touchmove", (e) => {
+    if (spread === null || e.touches.length < 2) return;
+    claim(e);
+    const p = pair(e.touches);
+    toHost({ stashhub: "gesture", phase: "move", x: p.x, y: p.y, scale: p.d / spread });
+  }, twoFingers);
+  const lift = (e: TouchEvent) => {
+    if (spread === null || e.touches.length >= 2) return;
+    spread = null;
+    toHost({ stashhub: "gesture", phase: "end" });
+  };
+  window.addEventListener("touchend", lift, true);
+  window.addEventListener("touchcancel", lift, true);
+  // Trackpad pinch: Chromium sends it as ctrl+wheel, WebKit as gesture events.
+  window.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || !compact()) return;
+    claim(e);
+    toHost({ stashhub: "zoom", factor: Math.exp(-e.deltaY / 100) });
+  }, twoFingers);
+  let lastScale = 1;
+  window.addEventListener("gesturestart", (e) => {
+    if (!compact()) return;
+    claim(e);
+    lastScale = 1;
+  }, twoFingers);
+  window.addEventListener("gesturechange", (e) => {
+    if (!compact()) return;
+    claim(e);
+    const scale = (e as Event & { scale: number }).scale;
+    toHost({ stashhub: "zoom", factor: scale / lastScale });
+    lastScale = scale;
+  }, twoFingers);
   // Every other button pressed; the like, O and mute report themselves with more detail.
   document.addEventListener("click", (e) => {
     const el = (e.target as Element | null)?.closest("button, a, [role=button]");

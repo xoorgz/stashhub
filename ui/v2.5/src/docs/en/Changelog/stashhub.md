@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* In an app's small window, two fingers move and resize the window; a trackpad pinch resizes it.
 * Framed in another app on a computer, the close sits in the top right corner under Feed and the bottom bar is hidden.
 * Feed: Shift likes the video on screen, also from an app the feed is framed in.
 * Framed in another app: Escape closes it, the app can drive the feed (skip, next, mute) and shrink it to a compact view, and while the app asks it reports what plays and every action. On a computer the big floating heart is hidden, Shift likes.
