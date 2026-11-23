@@ -7,6 +7,7 @@
 * Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
 * Merging scenes keeps their likes and watch time.
 * Merge duplicates task in Settings, Tasks: keeps the best copy of each video with every play, like and tag, deletes the worse files. Has a dry run.
+* API: findScenesLikeFile tells whether the library already has a file, in any quality.
 
 ### stashhub v1.4.44
 

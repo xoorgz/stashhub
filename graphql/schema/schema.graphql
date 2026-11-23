@@ -33,6 +33,12 @@ type Query {
     duration_diff: Float
   ): [[Scene!]!]!
 
+  """
+  Returns scenes that are the same video as the file at path: identical content,
+  or perceptual hash within distance (default 10) and length within duration_diff seconds (default 5)
+  """
+  findScenesLikeFile(path: String!, distance: Int, duration_diff: Float): [Scene!]!
+
   "Return valid stream paths"
   sceneStreams(id: ID): [SceneStreamEndpoint!]!
 
