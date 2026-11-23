@@ -116,6 +116,10 @@ func (s *Service) Merge(ctx context.Context, sourceIDs []int, destinationID int,
 		}
 	}
 
+	if err := s.mergeLikesAndWatchTime(ctx, sources, destinationID, options.IncludePlayHistory); err != nil {
+		return err
+	}
+
 	// delete old scenes
 	for _, src := range sources {
 		const deleteGenerated = true
@@ -125,6 +129,33 @@ func (s *Service) Merge(ctx context.Context, sourceIDs []int, destinationID int,
 		}
 	}
 
+	return nil
+}
+
+func (s *Service) mergeLikesAndWatchTime(ctx context.Context, sources []*models.Scene, destinationID int, withWatchTime bool) error {
+	likes := 0
+	var likeDates []time.Time
+	watched := 0.0
+	for _, src := range sources {
+		dates, err := s.Repository.GetLikeDates(ctx, src.ID)
+		if err != nil {
+			return fmt.Errorf("getting like dates for scene %d: %w", src.ID, err)
+		}
+		likes += src.LikeCount
+		likeDates = append(likeDates, dates...)
+		watched += src.PlayDuration
+	}
+
+	if err := s.Repository.AddLikes(ctx, destinationID, likes, likeDates); err != nil {
+		return fmt.Errorf("adding likes to scene %d: %w", destinationID, err)
+	}
+
+	if !withWatchTime || watched == 0 {
+		return nil
+	}
+	if _, err := s.Repository.SaveActivity(ctx, destinationID, nil, &watched); err != nil {
+		return fmt.Errorf("adding watch time to scene %d: %w", destinationID, err)
+	}
 	return nil
 }
 

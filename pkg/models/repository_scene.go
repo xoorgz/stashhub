@@ -138,6 +138,8 @@ type SceneWriter interface {
 
 	// SetLikeCount writes the like_count column for a scene.
 	SetLikeCount(ctx context.Context, id int, value int) error
+	GetLikeDates(ctx context.Context, id int) ([]time.Time, error)
+	AddLikes(ctx context.Context, id int, count int, dates []time.Time) error
 }
 
 // SceneReaderWriter provides all scene methods.

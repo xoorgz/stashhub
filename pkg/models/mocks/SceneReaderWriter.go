@@ -1361,3 +1361,26 @@ func (_m *SceneReaderWriter) Wall(ctx context.Context, q *string) ([]*models.Sce
 
 	return r0, r1
 }
+
+// SetLikeCount provides a mock function with given fields: ctx, id, value
+func (_m *SceneReaderWriter) SetLikeCount(ctx context.Context, id int, value int) error {
+	ret := _m.Called(ctx, id, value)
+	return ret.Error(0)
+}
+
+// GetLikeDates provides a mock function with given fields: ctx, id
+func (_m *SceneReaderWriter) GetLikeDates(ctx context.Context, id int) ([]time.Time, error) {
+	ret := _m.Called(ctx, id)
+
+	var r0 []time.Time
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]time.Time)
+	}
+	return r0, ret.Error(1)
+}
+
+// AddLikes provides a mock function with given fields: ctx, id, count, dates
+func (_m *SceneReaderWriter) AddLikes(ctx context.Context, id int, count int, dates []time.Time) error {
+	ret := _m.Called(ctx, id, count, dates)
+	return ret.Error(0)
+}

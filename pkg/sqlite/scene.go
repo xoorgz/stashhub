@@ -521,6 +521,27 @@ func (qb *SceneStore) SetLikeCount(ctx context.Context, id int, value int) error
 	return nil
 }
 
+// GetLikeDates returns the dated likes of a scene.
+func (qb *SceneStore) GetLikeDates(ctx context.Context, id int) ([]time.Time, error) {
+	return scenesLikeTableMgr.getDates(ctx, id)
+}
+
+// AddLikes raises like_count by count and records dates as like history.
+// Likes from before the history existed have no date, so count can exceed len(dates).
+func (qb *SceneStore) AddLikes(ctx context.Context, id int, count int, dates []time.Time) error {
+	if count > 0 {
+		stmt := "UPDATE scenes SET like_count = like_count + ? WHERE id = ?"
+		if _, err := dbWrapper.Exec(ctx, stmt, count, id); err != nil {
+			return err
+		}
+	}
+	if len(dates) == 0 {
+		return nil
+	}
+	_, err := scenesLikeTableMgr.addDates(ctx, id, dates)
+	return err
+}
+
 // GetLikeCounts returns like_count for every scene that has at least one like.
 func (qb *SceneStore) GetLikeCounts(ctx context.Context) (map[int]int, error) {
 	var rows []struct {

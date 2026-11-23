@@ -5,6 +5,7 @@
 * Framed in another app: Escape closes it, the app can drive the feed (skip, next, mute) and shrink it to a compact view, and while the app asks it reports what plays and every action. On a computer the big floating heart is hidden, Shift likes.
 * Feed on a phone: title, side buttons and the big heart fade a second after the last tap and come back on the next one, which only reveals them.
 * Feed: RANDOM filter shows every video in random order, no algorithm. Turn on under Feed Algorithm.
+* Merging scenes keeps their likes and watch time.
 
 ### stashhub v1.4.44
 
