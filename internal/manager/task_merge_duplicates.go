@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stashapp/stash/pkg/ffmpeg"
 	"github.com/stashapp/stash/pkg/file"
 	"github.com/stashapp/stash/pkg/file/video"
+	"github.com/stashapp/stash/pkg/hash/videophash"
 	"github.com/stashapp/stash/pkg/job"
 	"github.com/stashapp/stash/pkg/logger"
 	"github.com/stashapp/stash/pkg/models"
@@ -35,7 +37,9 @@ type mergeDuplicatesJob struct {
 	sceneService   SceneService
 	fileNamingAlgo models.HashAlgorithm
 	paths          *paths.Paths
+	ffmpeg         *ffmpeg.FFMpeg
 	input          MergeDuplicatesInput
+	confirmed      map[models.FileID]bool
 }
 
 type sidecarMove struct{ from, to string }
@@ -139,14 +143,21 @@ func (j *mergeDuplicatesJob) mergeGroup(ctx context.Context, ids []int) (merged,
 		})
 		best := bestFile(dest)
 		var sources []int
+		merging := []*models.Scene{dest}
 		for _, s := range scenes {
-			if s != dest {
-				sources = append(sources, s.ID)
+			if s == dest {
+				continue
 			}
+			if !j.sameVideo(bestFile(s), best) {
+				logger.Infof("Not merging scene %d into %d: frames differ, check by hand", s.ID, dest.ID)
+				continue
+			}
+			sources = append(sources, s.ID)
+			merging = append(merging, s)
 		}
 
 		var drop []*models.VideoFile
-		for _, s := range scenes {
+		for _, s := range merging {
 			for _, f := range s.Files.List() {
 				if f.ID != best.ID && j.sameVideo(f, best) {
 					drop = append(drop, f)
@@ -170,7 +181,7 @@ func (j *mergeDuplicatesJob) mergeGroup(ctx context.Context, ids []int) (merged,
 
 		if len(sources) > 0 {
 			opts := scene.MergeOptions{
-				ScenePartial:       mergedMetadata(dest, scenes),
+				ScenePartial:       mergedMetadata(dest, merging),
 				IncludePlayHistory: true,
 				IncludeOHistory:    true,
 			}
@@ -214,8 +225,17 @@ func (j *mergeDuplicatesJob) mergeGroup(ctx context.Context, ids []int) (merged,
 }
 
 // sameVideo guards file deletion: only a copy that matches the kept file by
-// content hash, or by picture and length, is ever removed.
+// content hash, or by picture, length and frame by frame, is ever removed.
 func (j *mergeDuplicatesJob) sameVideo(f, best *models.VideoFile) bool {
+	if same, ok := j.confirmed[f.ID]; ok {
+		return same
+	}
+	same := j.matches(f, best)
+	j.confirmed[f.ID] = same
+	return same
+}
+
+func (j *mergeDuplicatesJob) matches(f, best *models.VideoFile) bool {
 	oshash := f.Fingerprints.GetString(models.FingerprintTypeOshash)
 	if oshash != "" && oshash == best.Fingerprints.GetString(models.FingerprintTypeOshash) {
 		return true
@@ -226,7 +246,15 @@ func (j *mergeDuplicatesJob) sameVideo(f, best *models.VideoFile) bool {
 		return false
 	}
 	dist := bits.OnesCount64(uint64(f.Fingerprints.GetInt64(models.FingerprintTypePhash) ^ best.Fingerprints.GetInt64(models.FingerprintTypePhash)))
-	return dist <= j.input.Distance && math.Abs(f.Duration-best.Duration) <= j.input.DurationDiff
+	if dist > j.input.Distance || math.Abs(f.Duration-best.Duration) > j.input.DurationDiff {
+		return false
+	}
+	same, err := videophash.SameFrames(j.ffmpeg, f.Path, best.Path, math.Min(f.Duration, best.Duration))
+	if err != nil {
+		logger.Warnf("Comparing frames of %s and %s: %v", f.Path, best.Path, err)
+		return false
+	}
+	return same
 }
 
 // carrySidecars gives the kept file the subtitles and funscript of a deleted

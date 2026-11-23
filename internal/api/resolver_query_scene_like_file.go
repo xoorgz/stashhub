@@ -16,7 +16,8 @@ import (
 )
 
 // FindScenesLikeFile hashes a file outside the library the way a scan would,
-// so a downloader can tell whether the library already has that video.
+// so a downloader can tell whether the library already has that video. Picture
+// matches count only once their frames agree, since callers delete on a match.
 func (r *queryResolver) FindScenesLikeFile(ctx context.Context, path string, distance *int, durationDiff *float64) ([]*models.Scene, error) {
 	dist, durDiff := 10, 5.0
 	if distance != nil {
@@ -80,9 +81,14 @@ func (r *queryResolver) FindScenesLikeFile(ctx context.Context, path string, dis
 			if f == nil || math.Abs(f.Duration-probe.FileDuration) > durDiff {
 				continue
 			}
-			if !slices.ContainsFunc(ret, func(x *models.Scene) bool { return x.ID == s.ID }) {
-				ret = append(ret, s)
+			if slices.ContainsFunc(ret, func(x *models.Scene) bool { return x.ID == s.ID }) {
+				continue
 			}
+			same, err := videophash.SameFrames(mgr.FFMpeg, path, f.Path, math.Min(f.Duration, probe.FileDuration))
+			if err != nil || !same {
+				continue
+			}
+			ret = append(ret, s)
 		}
 		return nil
 	})

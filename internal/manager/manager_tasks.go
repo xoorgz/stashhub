@@ -314,7 +314,9 @@ func (s *Manager) MergeDuplicates(ctx context.Context, input MergeDuplicatesInpu
 		sceneService:   s.SceneService,
 		fileNamingAlgo: s.Config.GetVideoFileNamingAlgorithm(),
 		paths:          s.Paths,
+		ffmpeg:         s.FFMpeg,
 		input:          input,
+		confirmed:      map[models.FileID]bool{},
 	}
 	return s.JobManager.Add(ctx, "Merging duplicate scenes...", &j)
 }
