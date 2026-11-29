@@ -107,6 +107,10 @@ function seekClamped(v: HTMLVideoElement, t: number, mode: SeekMode = "exact") {
 // A playing video that has waited this long for data is nudged: re-seek where
 // it is, or start over when it is stuck at the very end.
 const STALL_NUDGE_MS = 2500;
+// A picture that stops while the clock runs (sound and subtitles go on, no new
+// frames, no `waiting`) is re-seeked in place once the clock has run this far.
+const FREEZE_CHECK_MS = 1000;
+const FREEZE_AFTER_S = 2;
 const IMMERSIVE_KEY = "feed.immersive";
 const SKIPPED_TAGS_KEY = "feed.skips.tags";
 const SCENE_SKIPS_KEY = "feed.skips.scenes";
@@ -1671,6 +1675,36 @@ const FeedItem: React.FC<FeedItemProps> = ({
       v.removeEventListener("pause", clear);
     };
   }, []);
+
+  // Frozen picture: time advances but the decoder delivers no frames. Logged
+  // to the server as a request for feedlog/frozen, so it shows in the access log.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || typeof v.getVideoPlaybackQuality !== "function") return;
+    let frames = -1;
+    let since = 0;
+    const tick = () => {
+      if (v.paused || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        frames = -1;
+        return;
+      }
+      const now = v.getVideoPlaybackQuality().totalVideoFrames;
+      if (now !== frames) {
+        frames = now;
+        since = v.currentTime;
+        return;
+      }
+      if (v.currentTime - since < FREEZE_AFTER_S) return;
+      console.warn(`feed: picture frozen at ${v.currentTime.toFixed(1)}s, re-seeking`);
+      fetch(`feedlog/frozen?scene=${scene.id}&t=${v.currentTime.toFixed(1)}&frames=${now}`, {
+        keepalive: true,
+      }).catch(() => {});
+      frames = -1;
+      v.currentTime = v.currentTime;
+    };
+    const timer = window.setInterval(tick, FREEZE_CHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [scene.id]);
 
   // A device copy that fails to play (evicted, or a browser that cannot play
   // blob URLs) falls back to the network at the same position.

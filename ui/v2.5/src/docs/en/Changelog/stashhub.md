@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Feed: a picture that freezes while sound and subtitles go on restarts in place, and each freeze is logged to the server.
 * Feed: dragging the seek bar jumps straight to the nearest keyframe and lands exactly on release.
 * In an app's small window, two fingers move and resize the window; a trackpad pinch resizes it.
 * Framed in another app on a computer, the close sits in the top right corner under Feed and the bottom bar is hidden.
