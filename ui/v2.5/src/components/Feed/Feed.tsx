@@ -92,9 +92,17 @@ const PLAY_COUNT_AFTER_MS = 5000;
 // Seeks stop this far short of the end. On iPhone a skip that landed within a
 // frame of the end (duration - 0.1) sometimes left the video stalled.
 const END_GUARD_S = 1.5;
-function seekClamped(v: HTMLVideoElement, t: number) {
+// A drag seeks to the nearest keyframe, which Safari can show at once; the
+// release lands exactly. Browsers without fastSeek always seek exactly.
+type SeekMode = "exact" | "keyframe";
+function seekClamped(v: HTMLVideoElement, t: number, mode: SeekMode = "exact") {
   const max = Number.isFinite(v.duration) ? Math.max(0, v.duration - END_GUARD_S) : t;
-  v.currentTime = Math.max(0, Math.min(t, max));
+  const to = Math.max(0, Math.min(t, max));
+  if (mode === "keyframe" && typeof v.fastSeek === "function") {
+    v.fastSeek(to);
+    return;
+  }
+  v.currentTime = to;
 }
 // A playing video that has waited this long for data is nudged: re-seek where
 // it is, or start over when it is stuck at the very end.
@@ -884,11 +892,14 @@ const FeedItem: React.FC<FeedItemProps> = ({
     const SLOP = 6;
     let scrubbing = false;
 
-    function seekToX(clientX: number) {
+    let lastX = 0;
+
+    function seekToX(clientX: number, mode: SeekMode = "exact") {
+      lastX = clientX;
       const rect = p!.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       if (v!.duration && isFinite(v!.duration)) {
-        seekClamped(v!, ratio * v!.duration);
+        seekClamped(v!, ratio * v!.duration, mode);
         if (barRef.current) barRef.current.style.width = `${ratio * 100}%`;
       }
     }
@@ -896,9 +907,10 @@ const FeedItem: React.FC<FeedItemProps> = ({
     // Mouse: no scroll ambiguity, scrub straight away.
     function mouseMove(ev: MouseEvent) {
       if (!scrubbing) return;
-      seekToX(ev.clientX);
+      seekToX(ev.clientX, "keyframe");
     }
     function mouseUp() {
+      if (scrubbing) seekToX(lastX);
       scrubbing = false;
       p!.classList.remove("scrubbing");
       window.removeEventListener("mousemove", mouseMove);
@@ -943,13 +955,15 @@ const FeedItem: React.FC<FeedItemProps> = ({
       }
       if (intent === "scrub") {
         if (ev.cancelable) ev.preventDefault();
-        seekToX(t.clientX);
+        seekToX(t.clientX, "keyframe");
       }
     }
     function touchEnd(ev: TouchEvent) {
       if (intent === "none") {
         const t = ev.changedTouches[0];
         if (t) seekToX(t.clientX); // tap to seek
+      } else if (intent === "scrub") {
+        seekToX(lastX);
       }
       scrubbing = false;
       p!.classList.remove("scrubbing");

@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Feed: dragging the seek bar jumps straight to the nearest keyframe and lands exactly on release.
 * In an app's small window, two fingers move and resize the window; a trackpad pinch resizes it.
 * Framed in another app on a computer, the close sits in the top right corner under Feed and the bottom bar is hidden.
 * Feed: Shift likes the video on screen, also from an app the feed is framed in.
