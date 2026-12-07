@@ -104,13 +104,16 @@ function seekClamped(v: HTMLVideoElement, t: number, mode: SeekMode = "exact") {
   }
   v.currentTime = to;
 }
-// A playing video that has waited this long for data is nudged: re-seek where
-// it is, or start over when it is stuck at the very end.
+// A playing video that has waited this long for data is nudged: re-seek with a
+// tiny non-zero delta (WebKit treats a zero-delta seek as a no-op), or reload
+// at the same position if a nudge did not unstick it.
 const STALL_NUDGE_MS = 2500;
 // A picture that stops while the clock runs (sound and subtitles go on, no new
-// frames, no `waiting`) is re-seeked in place once the clock has run this far.
+// frames, no `waiting`), OR a video whose clock stops advancing while playing.
 const FREEZE_CHECK_MS = 1000;
 const FREEZE_AFTER_S = 2;
+const CLOCK_STALL_MS = 3000;
+const MAX_FREEZE_RELOADS = 2;
 const IMMERSIVE_KEY = "feed.immersive";
 const SKIPPED_TAGS_KEY = "feed.skips.tags";
 const SCENE_SKIPS_KEY = "feed.skips.scenes";
@@ -1648,62 +1651,138 @@ const FeedItem: React.FC<FeedItemProps> = ({
     [scene.id, oCooldownUntil, onSpawnDrops]
   );
 
-  // A video that should be playing but has waited for data too long gets a
-  // nudge, so a seek that stalls recovers instead of sitting frozen.
+  // A video that should be playing but stalls or freezes (either `waiting`/
+  // `stalled` with no data, decoder frames frozen while clock runs, or clock
+  // frozen while not paused) gets nudged with a non-zero seek first, and hard-
+  // reloaded at the same position if still stuck.
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    let timer: number | undefined;
-    const clear = () => window.clearTimeout(timer);
-    const onWaiting = () => {
-      clear();
-      timer = window.setTimeout(() => {
-        if (v.paused || v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
-        const atEnd = Number.isFinite(v.duration) && v.currentTime > v.duration - END_GUARD_S * 2;
-        console.warn(`feed: playback stalled at ${v.currentTime.toFixed(1)}s, ${atEnd ? "starting over" : "re-seeking"}`);
-        v.currentTime = atEnd ? 0 : v.currentTime;
-        v.play().catch(() => {});
-      }, STALL_NUDGE_MS);
-    };
-    v.addEventListener("waiting", onWaiting);
-    v.addEventListener("playing", clear);
-    v.addEventListener("pause", clear);
-    return () => {
-      clear();
-      v.removeEventListener("waiting", onWaiting);
-      v.removeEventListener("playing", clear);
-      v.removeEventListener("pause", clear);
-    };
-  }, []);
-
-  // Frozen picture: time advances but the decoder delivers no frames. Logged
-  // to the server as a request for feedlog/frozen, so it shows in the access log.
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v || typeof v.getVideoPlaybackQuality !== "function") return;
+    let waitTimer: number | undefined;
     let frames = -1;
-    let since = 0;
-    const tick = () => {
-      if (v.paused || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        frames = -1;
+    let frameSince = 0;
+    let lastTime = -1;
+    let lastTimeAt = 0;
+    let nudged = false;
+    let reloads = 0;
+
+    const clearWait = () => {
+      if (waitTimer !== undefined) {
+        window.clearTimeout(waitTimer);
+        waitTimer = undefined;
+      }
+    };
+
+    const recover = (why: string, extra = "") => {
+      if (v.paused || v.ended || !v.isConnected) return;
+      const at = v.currentTime;
+      const atEnd = Number.isFinite(v.duration) && at > v.duration - END_GUARD_S * 2;
+      if (!nudged) {
+        nudged = true;
+        console.warn(`feed: ${why} at ${at.toFixed(1)}s, nudging${extra}`);
+        fetch(`feedlog/frozen?scene=${scene.id}&why=${why}&t=${at.toFixed(1)}${extra}`, {
+          keepalive: true,
+        }).catch(() => {});
+        const target = atEnd
+          ? 0
+          : Number.isFinite(v.duration)
+            ? Math.min(at + 0.05, Math.max(0, v.duration - END_GUARD_S))
+            : at + 0.05;
+        v.currentTime = target;
+        v.play().catch(() => {});
         return;
       }
-      const now = v.getVideoPlaybackQuality().totalVideoFrames;
-      if (now !== frames) {
-        frames = now;
-        since = v.currentTime;
-        return;
-      }
-      if (v.currentTime - since < FREEZE_AFTER_S) return;
-      console.warn(`feed: picture frozen at ${v.currentTime.toFixed(1)}s, re-seeking`);
-      fetch(`feedlog/frozen?scene=${scene.id}&t=${v.currentTime.toFixed(1)}&frames=${now}`, {
+      if (reloads >= MAX_FREEZE_RELOADS) return;
+      reloads++;
+      nudged = false;
+      console.warn(`feed: ${why} persisted at ${at.toFixed(1)}s, reloading (#${reloads})`);
+      fetch(`feedlog/frozen?scene=${scene.id}&why=${why}-reload&t=${at.toFixed(1)}${extra}`, {
         keepalive: true,
       }).catch(() => {});
-      frames = -1;
-      v.currentTime = v.currentTime;
+      const resumeAt = atEnd ? 0 : at;
+      const onMeta = () => {
+        if (!v.isConnected) return;
+        seekClamped(v, resumeAt);
+        if (v.closest<HTMLElement>(".feed-item")?.dataset.active) {
+          v.play().catch(() => {});
+        }
+      };
+      v.addEventListener("loadedmetadata", onMeta, { once: true });
+      try { v.load(); } catch { /* ignore */ }
     };
+
+    const onWaiting = () => {
+      clearWait();
+      waitTimer = window.setTimeout(() => {
+        if (v.paused || v.ended || v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        recover("stall");
+      }, STALL_NUDGE_MS);
+    };
+
+    const onProgress = () => {
+      if (lastTime >= 0 && Math.abs(v.currentTime - lastTime) > 0.05) {
+        clearWait();
+        nudged = false;
+      }
+    };
+
+    const onReset = () => {
+      clearWait();
+      frames = -1;
+      lastTime = -1;
+      lastTimeAt = 0;
+      nudged = false;
+    };
+
+    const tick = () => {
+      if (v.paused || v.ended || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        frames = -1;
+        lastTime = -1;
+        lastTimeAt = 0;
+        return;
+      }
+      const nowMs = Date.now();
+      const ct = v.currentTime;
+      // 1. Clock frozen: playing, not seeking, but currentTime stopped moving.
+      if (lastTime < 0 || Math.abs(ct - lastTime) > 0.05) {
+        lastTime = ct;
+        lastTimeAt = nowMs;
+        nudged = false;
+      } else if (nowMs - lastTimeAt >= CLOCK_STALL_MS) {
+        lastTimeAt = nowMs;
+        recover("clock-frozen");
+        return;
+      }
+      // 2. Picture frozen: clock advances but decoder delivers no new frames.
+      if (typeof v.getVideoPlaybackQuality === "function") {
+        const total = v.getVideoPlaybackQuality().totalVideoFrames;
+        if (total !== frames) {
+          frames = total;
+          frameSince = ct;
+        } else if (ct - frameSince >= FREEZE_AFTER_S) {
+          frames = -1;
+          recover("picture-frozen", `&frames=${total}`);
+        }
+      }
+    };
+
+    v.addEventListener("waiting", onWaiting);
+    v.addEventListener("stalled", onWaiting);
+    v.addEventListener("playing", clearWait);
+    v.addEventListener("timeupdate", onProgress);
+    v.addEventListener("pause", onReset);
+    v.addEventListener("ended", onReset);
     const timer = window.setInterval(tick, FREEZE_CHECK_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      clearWait();
+      window.clearInterval(timer);
+      v.removeEventListener("waiting", onWaiting);
+      v.removeEventListener("stalled", onWaiting);
+      v.removeEventListener("playing", clearWait);
+      v.removeEventListener("timeupdate", onProgress);
+      v.removeEventListener("pause", onReset);
+      v.removeEventListener("ended", onReset);
+    };
   }, [scene.id]);
 
   // A device copy that fails to play (evicted, or a browser that cannot play
