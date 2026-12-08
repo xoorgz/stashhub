@@ -1665,6 +1665,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     let lastTimeAt = 0;
     let nudged = false;
     let reloads = 0;
+    // Startup buffering is the loader's job; reloading there discards the download.
+    let started = false;
 
     const clearWait = () => {
       if (waitTimer !== undefined) {
@@ -1713,6 +1715,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
 
     const onWaiting = () => {
       clearWait();
+      if (!started) return;
       waitTimer = window.setTimeout(() => {
         if (v.paused || v.ended || v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
         recover("stall");
@@ -1735,7 +1738,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
     };
 
     const tick = () => {
-      if (v.paused || v.ended || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (!started || v.paused || v.ended || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
         frames = -1;
         lastTime = -1;
         lastTimeAt = 0;
@@ -1766,9 +1769,19 @@ const FeedItem: React.FC<FeedItemProps> = ({
       }
     };
 
+    const onPlaying = () => {
+      started = true;
+      clearWait();
+    };
+    const onEmptied = () => {
+      started = false;
+      clearWait();
+    };
+
     v.addEventListener("waiting", onWaiting);
     v.addEventListener("stalled", onWaiting);
-    v.addEventListener("playing", clearWait);
+    v.addEventListener("playing", onPlaying);
+    v.addEventListener("emptied", onEmptied);
     v.addEventListener("timeupdate", onProgress);
     v.addEventListener("pause", onReset);
     v.addEventListener("ended", onReset);
@@ -1778,7 +1791,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
       window.clearInterval(timer);
       v.removeEventListener("waiting", onWaiting);
       v.removeEventListener("stalled", onWaiting);
-      v.removeEventListener("playing", clearWait);
+      v.removeEventListener("playing", onPlaying);
+      v.removeEventListener("emptied", onEmptied);
       v.removeEventListener("timeupdate", onProgress);
       v.removeEventListener("pause", onReset);
       v.removeEventListener("ended", onReset);
