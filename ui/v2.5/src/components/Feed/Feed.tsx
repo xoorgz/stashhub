@@ -114,6 +114,10 @@ const FREEZE_CHECK_MS = 1000;
 const FREEZE_AFTER_S = 2;
 const CLOCK_STALL_MS = 3000;
 const MAX_FREEZE_RELOADS = 2;
+// A second freeze this soon after a nudge means the nudge did not hold: reload.
+const NUDGE_HOLD_MS = 15000;
+const REPORTED_EVENTS = ["seeking", "seeked", "waiting", "stalled", "playing", "pause", "suspend", "emptied", "error"];
+const REPORTED_EVENT_COUNT = 8;
 const IMMERSIVE_KEY = "feed.immersive";
 const SKIPPED_TAGS_KEY = "feed.skips.tags";
 const SCENE_SKIPS_KEY = "feed.skips.scenes";
@@ -1654,7 +1658,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
   // A video that should be playing but stalls or freezes (either `waiting`/
   // `stalled` with no data, decoder frames frozen while clock runs, or clock
   // frozen while not paused) gets nudged with a non-zero seek first, and hard-
-  // reloaded at the same position if still stuck.
+  // reloaded at the same position if it freezes again soon after.
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -1663,8 +1667,29 @@ const FeedItem: React.FC<FeedItemProps> = ({
     let frameSince = 0;
     let lastTime = -1;
     let lastTimeAt = 0;
-    let nudged = false;
+    let nudgedAt = 0;
     let reloads = 0;
+    const events: string[] = [];
+    const onEvent = (e: Event) => {
+      events.push(`${e.type}@${v.currentTime.toFixed(1)}`);
+      if (events.length > REPORTED_EVENT_COUNT) events.shift();
+    };
+
+    // What the player looked like, for the server log.
+    const state = () => {
+      const at = v.currentTime;
+      let ahead = 0;
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (v.buffered.start(i) <= at && at <= v.buffered.end(i)) ahead = v.buffered.end(i) - at;
+      }
+      const q = v.getVideoPlaybackQuality?.();
+      const loaded = document.querySelectorAll("video[src]").length;
+      return (
+        `&ahead=${ahead.toFixed(1)}&rs=${v.readyState}&ns=${v.networkState}` +
+        `&vis=${document.visibilityState}&focus=${document.hasFocus() ? 1 : 0}` +
+        `&dropped=${q?.droppedVideoFrames ?? -1}&vids=${loaded}&ev=${events.join(",")}`
+      );
+    };
     // Startup buffering is the loader's job; reloading there discards the download.
     let started = false;
 
@@ -1679,10 +1704,10 @@ const FeedItem: React.FC<FeedItemProps> = ({
       if (v.paused || v.ended || !v.isConnected) return;
       const at = v.currentTime;
       const atEnd = Number.isFinite(v.duration) && at > v.duration - END_GUARD_S * 2;
-      if (!nudged) {
-        nudged = true;
+      if (Date.now() - nudgedAt > NUDGE_HOLD_MS) {
+        nudgedAt = Date.now();
         console.warn(`feed: ${why} at ${at.toFixed(1)}s, nudging${extra}`);
-        fetch(`feedlog/frozen?scene=${scene.id}&why=${why}&t=${at.toFixed(1)}${extra}`, {
+        fetch(`feedlog/frozen?scene=${scene.id}&why=${why}&t=${at.toFixed(1)}${extra}${state()}`, {
           keepalive: true,
         }).catch(() => {});
         const target = atEnd
@@ -1696,9 +1721,9 @@ const FeedItem: React.FC<FeedItemProps> = ({
       }
       if (reloads >= MAX_FREEZE_RELOADS) return;
       reloads++;
-      nudged = false;
+      nudgedAt = 0;
       console.warn(`feed: ${why} persisted at ${at.toFixed(1)}s, reloading (#${reloads})`);
-      fetch(`feedlog/frozen?scene=${scene.id}&why=${why}-reload&t=${at.toFixed(1)}${extra}`, {
+      fetch(`feedlog/frozen?scene=${scene.id}&why=${why}-reload&t=${at.toFixed(1)}${extra}${state()}`, {
         keepalive: true,
       }).catch(() => {});
       const resumeAt = atEnd ? 0 : at;
@@ -1725,7 +1750,6 @@ const FeedItem: React.FC<FeedItemProps> = ({
     const onProgress = () => {
       if (lastTime >= 0 && Math.abs(v.currentTime - lastTime) > 0.05) {
         clearWait();
-        nudged = false;
       }
     };
 
@@ -1734,7 +1758,6 @@ const FeedItem: React.FC<FeedItemProps> = ({
       frames = -1;
       lastTime = -1;
       lastTimeAt = 0;
-      nudged = false;
     };
 
     const tick = () => {
@@ -1750,7 +1773,6 @@ const FeedItem: React.FC<FeedItemProps> = ({
       if (lastTime < 0 || Math.abs(ct - lastTime) > 0.05) {
         lastTime = ct;
         lastTimeAt = nowMs;
-        nudged = false;
       } else if (nowMs - lastTimeAt >= CLOCK_STALL_MS) {
         lastTimeAt = nowMs;
         recover("clock-frozen");
@@ -1785,6 +1807,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
     v.addEventListener("timeupdate", onProgress);
     v.addEventListener("pause", onReset);
     v.addEventListener("ended", onReset);
+    REPORTED_EVENTS.forEach((name) => v.addEventListener(name, onEvent));
     const timer = window.setInterval(tick, FREEZE_CHECK_MS);
     return () => {
       clearWait();
@@ -1796,6 +1819,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
       v.removeEventListener("timeupdate", onProgress);
       v.removeEventListener("pause", onReset);
       v.removeEventListener("ended", onReset);
+      REPORTED_EVENTS.forEach((name) => v.removeEventListener(name, onEvent));
     };
   }, [scene.id]);
 
