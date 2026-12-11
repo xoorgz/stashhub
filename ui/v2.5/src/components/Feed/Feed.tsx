@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Link } from "react-router-dom";
 import * as GQL from "src/core/generated-graphql";
 import { getClient } from "src/core/StashService";
+import { isPlatformUniquelyRenderedByApple } from "src/utils/apple";
 const client = getClient();
 import { buildQueue, fetchSceneDetails, FeedScene } from "./algorithm";
 import {
@@ -92,6 +93,8 @@ const PLAY_COUNT_AFTER_MS = 5000;
 // Seeks stop this far short of the end. On iPhone a skip that landed within a
 // frame of the end (duration - 0.1) sometimes left the video stalled.
 const END_GUARD_S = 1.5;
+// iOS and Safari: one decoder per loaded <video>, so neighbours stay unloaded.
+const WEBKIT_PLAYER = isPlatformUniquelyRenderedByApple();
 // A drag seeks to the nearest keyframe, which Safari can show at once; the
 // release lands exactly. Browsers without fastSeek always seek exactly.
 type SeekMode = "exact" | "keyframe";
@@ -2950,8 +2953,9 @@ export const Feed: React.FC = () => {
       // watched was just one more of them. One either side is enough, because
       // the moov atom is at the front of every copy so a cold tile still opens
       // on its first packet.
-      const srcAhead = 1;
-      const srcBehind = 1;
+      // WebKit gets none: a second loaded element froze the watched picture.
+      const srcAhead = WEBKIT_PLAYER ? 0 : 1;
+      const srcBehind = WEBKIT_PLAYER ? 0 : 1;
       const start = Math.max(0, idx - srcBehind);
       const end = Math.min(items.length - 1, idx + srcAhead);
       for (let i = start; i <= end; i++) {
