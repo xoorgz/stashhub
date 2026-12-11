@@ -966,7 +966,14 @@ const FeedItem: React.FC<FeedItemProps> = ({
       }
       if (intent === "scrub") {
         if (ev.cancelable) ev.preventDefault();
-        seekToX(t.clientX, "keyframe");
+        // Move the bar smoothly at 60fps and commit ONE clean seek on release:
+        // rapid fastSeek() during touch drag followed by exact currentTime on
+        // touchend wedged iOS WebKit's video decoder (picture frozen while
+        // audio & clock ran on with 60s+ buffered).
+        lastX = t.clientX;
+        const rect = p!.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (t.clientX - rect.left) / rect.width));
+        if (barRef.current) barRef.current.style.width = `${ratio * 100}%`;
       }
     }
     function touchEnd(ev: TouchEvent) {
@@ -1727,6 +1734,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
         keepalive: true,
       }).catch(() => {});
       const resumeAt = atEnd ? 0 : at;
+      const src = v.currentSrc || v.src || v.dataset.src || "";
       const onMeta = () => {
         if (!v.isConnected) return;
         seekClamped(v, resumeAt);
@@ -1734,8 +1742,19 @@ const FeedItem: React.FC<FeedItemProps> = ({
           v.play().catch(() => {});
         }
       };
-      v.addEventListener("loadedmetadata", onMeta, { once: true });
-      try { v.load(); } catch { /* ignore */ }
+      // Detach src first so iOS WebKit destroys the wedged AVPlayer/decoder
+      // instance instead of reusing it across a bare v.load().
+      try {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      } catch { /* ignore */ }
+      window.requestAnimationFrame(() => {
+        if (!v.isConnected || !src) return;
+        v.addEventListener("loadedmetadata", onMeta, { once: true });
+        v.src = src;
+        try { v.load(); } catch { /* ignore */ }
+      });
     };
 
     const onWaiting = () => {

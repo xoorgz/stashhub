@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Feed: commit one clean seek on touch scrub release and detach/reattach src on freeze reload so iOS WebKit does not wedge the video decoder.
 * Feed: recover videos that stall or freeze mid-playback with a non-zero seek nudge and reload fallback; startup buffering is left alone.
 * Feed: a picture that freezes while sound and subtitles go on restarts in place, reloads when it freezes again within 15 s, and each freeze is logged to the server with the player's state.
 * Feed: dragging the seek bar jumps straight to the nearest keyframe and lands exactly on release.
