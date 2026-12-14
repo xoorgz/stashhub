@@ -3596,7 +3596,10 @@ export const Feed: React.FC = () => {
               type="button"
               className="feed-empty-retry"
               onClick={() => {
-                try { localStorage.setItem("feed.filter.new", "0"); } catch { /* ignore */ }
+                try {
+                  localStorage.setItem("feed.filter.new", "0");
+                  localStorage.removeItem("feed.filter.performers");
+                } catch { /* ignore */ }
                 window.dispatchEvent(new CustomEvent("stashhub:feed-chip-active-changed"));
               }}
             >

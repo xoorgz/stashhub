@@ -318,11 +318,17 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
   let toyActive = false;
   let newActive = false;
   let randomActive = false;
+  let strictPerformerIds: string[] = [];
   try {
     ccActive = localStorage.getItem("feed.filter.cc") === "1";
     toyActive = localStorage.getItem("feed.filter.toy") === "1";
     newActive = localStorage.getItem("feed.filter.new") === "1";
     randomActive = localStorage.getItem("feed.filter.random") === "1";
+    const rawPerfs = localStorage.getItem("feed.filter.performers");
+    const parsedPerfs = rawPerfs ? JSON.parse(rawPerfs) : [];
+    if (Array.isArray(parsedPerfs)) {
+      strictPerformerIds = parsedPerfs.map((x) => String(x)).filter(Boolean);
+    }
   } catch {
     /* ignore */
   }
@@ -342,6 +348,18 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
           ...(out.AND ?? {}),
           tags: {
             value: strictTagIds,
+            modifier: GQL.CriterionModifier.Includes,
+          },
+        },
+      };
+    }
+    if (strictPerformerIds.length > 0) {
+      out = {
+        ...out,
+        AND: {
+          ...(out.AND ?? {}),
+          performers: {
+            value: strictPerformerIds,
             modifier: GQL.CriterionModifier.Includes,
           },
         },

@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Top bar: replace the Scenes button with a multi-select Performers filter for the Feed (ranked by plays & O's), with a toggle under Settings > Feed Algorithm to switch back to Scenes.
 * Mobile: hide the left sidebar by default and add a top-left toggle button to show or hide it.
 * Feed: long-press left/right edges for 4x rewind/forward and drive the progress bar at 60fps.
 * Feed: commit one clean seek on touch scrub release and detach/reattach src on freeze reload so iOS WebKit does not wedge the video decoder.

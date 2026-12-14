@@ -400,6 +400,13 @@ export const SettingsAlgorithmPanel: React.FC = () => {
 
       <SettingSection heading="Top bar">
         <BooleanSetting
+          id="top-bar-performers-filter"
+          heading="Performers filter in top bar"
+          subHeading="Replaces the Scenes button in the top-right bar with a Performers filter for the Feed. Turn off to show the Scenes button instead."
+          checked={ui.topBarPerformersFilter ?? true}
+          onChange={(v) => saveUI({ topBarPerformersFilter: v })}
+        />
+        <BooleanSetting
           id="show-feed-new-filter"
           heading="Show new filter"
           subHeading="Replaces the funscript filter with NEW: videos added in the last 60 days or played at most twice, in random order."

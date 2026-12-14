@@ -47,6 +47,8 @@ export interface IUIConfig {
   showFeedNewFilter?: boolean;
   // stashhub: RANDOM chip after the tag chips, the whole library shuffled
   showFeedRandomFilter?: boolean;
+  // stashhub: replace top-right Scenes button with Performers filter (default on)
+  topBarPerformersFilter?: boolean;
 
   showChildTagContent?: boolean;
   showChildStudioContent?: boolean;
