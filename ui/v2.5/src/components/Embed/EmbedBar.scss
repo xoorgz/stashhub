@@ -117,6 +117,20 @@ body.feed-immersive .embed-bar { left: 0; }
 }
 /* A mouse has no thumb to reach for: the corner, under Feed. */
 @media (pointer: fine) { .embed-close { left: auto; right: -6px; } }
+/* On phones, align left under the sidebar toggle (and slide with it when open). */
+@media (max-width: 640px) {
+  .embed-close {
+    position: fixed;
+    top: 58px;
+    left: 4px;
+    right: auto;
+    z-index: 205;
+    transition: left 180ms ease;
+  }
+  body.sidenav-mobile-open .embed-close {
+    left: 58px;
+  }
+}
 
 /* iOS extends a selection from a non-selectable button to the nearest
    selectable text or ancestor, so quick taps on the like picked the page. */
