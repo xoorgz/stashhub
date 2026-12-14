@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { baseURL } from "src/core/createClient";
 import "./SideNav.scss";
@@ -89,6 +89,21 @@ const Icons = {
       <line x1="6" y1="20" x2="6" y2="14" />
     </>
   ),
+  menu: wrap(
+    <>
+      <line x1="3" y1="6" x2="21" y2="6" />
+      <line x1="3" y1="12" x2="21" y2="12" />
+      <line x1="3" y1="18" x2="21" y2="18" />
+    </>,
+    18
+  ),
+  close: wrap(
+    <>
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </>,
+    18
+  ),
 };
 
 interface ItemDef {
@@ -126,9 +141,30 @@ const items: ItemDef[] = [
 
 export const SideNav: React.FC = () => {
   const location = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    document.body.classList.toggle("sidenav-mobile-open", mobileOpen);
+    return () => document.body.classList.remove("sidenav-mobile-open");
+  }, [mobileOpen]);
+
+  const toggleMobile = useCallback(() => {
+    setMobileOpen((prev) => !prev);
+  }, []);
 
   return (
-    <aside className="sidenav">
+    <>
+      <button
+        type="button"
+        className={`sidenav-mobile-toggle${mobileOpen ? " is-open" : ""}`}
+        onClick={toggleMobile}
+        aria-label={mobileOpen ? "Hide sidebar" : "Show sidebar"}
+        aria-expanded={mobileOpen}
+        title={mobileOpen ? "Hide sidebar" : "Show sidebar"}
+      >
+        {mobileOpen ? Icons.close : Icons.menu}
+      </button>
+      <aside className="sidenav">
       <NavLink to="/" exact className="sidenav-logo" activeClassName="">
         <span className="sidenav-logo-text">
           stash<em>hub</em>
@@ -165,6 +201,7 @@ export const SideNav: React.FC = () => {
         <span className="sidenav-label">Log out</span>
       </a>
     </aside>
+    </>
   );
 };
 

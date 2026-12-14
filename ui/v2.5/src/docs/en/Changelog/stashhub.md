@@ -1,5 +1,7 @@
 ### stashhub v1.5.0
 
+* Mobile: hide the left sidebar by default and add a top-left toggle button to show or hide it.
+* Feed: long-press left/right edges for 4x rewind/forward and drive the progress bar at 60fps.
 * Feed: commit one clean seek on touch scrub release and detach/reattach src on freeze reload so iOS WebKit does not wedge the video decoder.
 * Feed: recover videos that stall or freeze mid-playback with a non-zero seek nudge and reload fallback; startup buffering is left alone.
 * Feed: a picture that freezes while sound and subtitles go on restarts in place, reloads when it freezes again within 15 s, and each freeze is logged to the server with the player's state.

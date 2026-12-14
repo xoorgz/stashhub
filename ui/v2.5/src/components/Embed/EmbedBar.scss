@@ -42,7 +42,10 @@ html.is-compact {
 }
 @media (min-width: 1025px) { .embed-bar { left: var(--sidenav-width); } }
 @media (max-width: 1024px) and (min-width: 641px) { .embed-bar { left: var(--sidenav-width-collapsed); } }
-@media (max-width: 640px) { .embed-bar { left: 56px; } }
+@media (max-width: 640px) {
+  .embed-bar { left: 0; }
+  body.sidenav-mobile-open .embed-bar { left: 56px; }
+}
 body.feed-immersive .embed-bar { left: 0; }
 @media (prefers-reduced-motion: reduce) { .embed-bar { transition: none; } }
 /* A computer seeks, mutes and likes from the keyboard; the feed takes the whole height. */

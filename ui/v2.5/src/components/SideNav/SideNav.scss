@@ -135,9 +135,45 @@
   .sidenav-item { justify-content: center; padding: 11px 8px; }
 }
 
-/* Mobile: narrow vertical column on the LEFT (icons only), with border-right.
-   No more bottom strip. Logo visible but compact. */
+/* Mobile-only toggle button for the left sidebar (hidden on desktop/tablet). */
+.sidenav-mobile-toggle {
+  display: none;
+}
+
+/* Mobile: narrow vertical column on the LEFT (icons only), hidden by default
+   and toggled on/off via body.sidenav-mobile-open. */
 @media (max-width: 640px) {
+  .sidenav-mobile-toggle {
+    position: fixed;
+    top: 14px;
+    left: 10px;
+    z-index: 205;
+    width: 38px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(14, 14, 18, 0.45);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
+    transition: left 180ms ease, background 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+
+    &.is-open {
+      left: 64px;
+    }
+  }
+  body.feed-immersive .sidenav-mobile-toggle,
+  html.is-compact .sidenav-mobile-toggle {
+    display: none !important;
+  }
+
   .sidenav {
     width: 56px;
     height: 100%;
@@ -150,6 +186,13 @@
     gap: 4px;
     background: var(--color-black, #000);
     border-right: 1px solid rgba(255, 255, 255, 0.06);
+    transform: translateX(-100%);
+    pointer-events: none;
+    transition: transform 180ms ease;
+  }
+  body.sidenav-mobile-open .sidenav {
+    transform: translateX(0);
+    pointer-events: auto;
   }
   .sidenav-logo {
     display: flex;
@@ -200,12 +243,18 @@ body { padding-top: 0 !important; }
 }
 @media (max-width: 640px) {
   body .main {
+    margin-left: 0;
+    width: 100%;
+    transition: margin-left 180ms ease, width 180ms ease;
+  }
+  body.sidenav-mobile-open .main {
     margin-left: 56px;
     width: calc(100% - 56px);
   }
 }
 
-/* Feed sits to the right of the sidebar at all viewports */
+/* Feed sits to the right of the sidebar at desktop/tablet; on mobile it is
+   full-width unless the user toggles the sidebar open. */
 @media (min-width: 1025px) {
   .feed-root { left: var(--sidenav-width) !important; }
 }
@@ -213,5 +262,6 @@ body { padding-top: 0 !important; }
   .feed-root { left: var(--sidenav-width-collapsed) !important; }
 }
 @media (max-width: 640px) {
-  .feed-root { left: 56px !important; }
+  .feed-root { left: 0 !important; }
+  body.sidenav-mobile-open .feed-root { left: 56px !important; }
 }

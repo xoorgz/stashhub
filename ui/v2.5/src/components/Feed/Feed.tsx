@@ -883,18 +883,29 @@ const FeedItem: React.FC<FeedItemProps> = ({
     return () => v.removeEventListener("loadedmetadata", applyAspect);
   }, []);
 
-  // Progress bar timeupdate
+  // Progress bar: drive at 60fps via rAF while playing, plus timeupdate/seeked when paused.
   useEffect(() => {
     const v = videoRef.current;
     const b = barRef.current;
     if (!v || !b) return;
-    const onUpdate = () => {
+    let raf = 0;
+    const paint = () => {
       if (v.duration && isFinite(v.duration)) {
-        b.style.width = `${(v.currentTime / v.duration) * 100}%`;
+        b.style.width = `${Math.min(100, Math.max(0, (v.currentTime / v.duration) * 100))}%`;
       }
     };
-    v.addEventListener("timeupdate", onUpdate);
-    return () => v.removeEventListener("timeupdate", onUpdate);
+    const tick = () => {
+      if (!v.paused && !v.ended) paint();
+      raf = window.requestAnimationFrame(tick);
+    };
+    v.addEventListener("timeupdate", paint);
+    v.addEventListener("seeked", paint);
+    raf = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      v.removeEventListener("timeupdate", paint);
+      v.removeEventListener("seeked", paint);
+    };
   }, []);
 
   // Seek on the progress bar. Touch waits for the gesture to declare itself, so
@@ -1860,7 +1871,104 @@ const FeedItem: React.FC<FeedItemProps> = ({
     v.load();
   }, []);
 
+  const [holdMode, setHoldMode] = useState<"forward" | "rewind" | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdTickRef = useRef<number | null>(null);
+  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
+  const holdActiveRef = useRef<{ mode: "forward" | "rewind"; wasPaused: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const endHold = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartRef.current = null;
+    if (holdTickRef.current !== null) {
+      window.clearInterval(holdTickRef.current);
+      holdTickRef.current = null;
+    }
+    const prev = holdActiveRef.current;
+    if (!prev) return;
+    holdActiveRef.current = null;
+    setHoldMode(null);
+    const v = videoRef.current;
+    if (!v) return;
+    if (prev.wasPaused) {
+      v.pause();
+    } else if (v.paused) {
+      v.play().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => endHold, [endHold]);
+
+  useEffect(() => {
+    if (!holdMode) return;
+    const stop = () => endHold();
+    window.addEventListener("pointerup", stop, true);
+    window.addEventListener("pointercancel", stop, true);
+    return () => {
+      window.removeEventListener("pointerup", stop, true);
+      window.removeEventListener("pointercancel", stop, true);
+    };
+  }, [holdMode, endHold]);
+
+  const handleVideoPointerDown = useCallback((e: React.PointerEvent<HTMLVideoElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    suppressClickRef.current = false;
+    const v = videoRef.current;
+    if (!v) return;
+    const rect = v.getBoundingClientRect();
+    const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side: "left" | "right" | "center" = ratio < 0.35 ? "left" : ratio > 0.65 ? "right" : "center";
+    if (side === "center") return;
+
+    endHold();
+    holdStartRef.current = { x: e.clientX, y: e.clientY };
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      const vid = videoRef.current;
+      if (!vid) return;
+      suppressClickRef.current = true;
+      const mode: "forward" | "rewind" = side === "right" ? "forward" : "rewind";
+      holdActiveRef.current = { mode, wasPaused: vid.paused };
+      setHoldMode(mode);
+      // Stepped 4x seek (0.4s / 100ms) avoids Safari's playbackRate=4 decoder reset
+      // and clamps short of duration so <video loop> never wraps back to 0:00.
+      vid.pause();
+      holdTickRef.current = window.setInterval(() => {
+        const curVid = videoRef.current;
+        if (!curVid || curVid.seeking) return;
+        const dur = Number.isFinite(curVid.duration) && curVid.duration > 0 ? curVid.duration : 0;
+        const next =
+          mode === "forward"
+            ? Math.min(dur > 0.2 ? dur - 0.15 : curVid.currentTime + 0.4, curVid.currentTime + 0.4)
+            : Math.max(0, curVid.currentTime - 0.4);
+        curVid.currentTime = next;
+        if (barRef.current && dur > 0) {
+          barRef.current.style.width = `${Math.min(100, Math.max(0, (next / dur) * 100))}%`;
+        }
+      }, 100);
+    }, 280);
+  }, [endHold]);
+
+  const handleVideoPointerMove = useCallback((e: React.PointerEvent<HTMLVideoElement>) => {
+    if (holdTimerRef.current === null || !holdStartRef.current) return;
+    const dx = e.clientX - holdStartRef.current.x;
+    const dy = e.clientY - holdStartRef.current.y;
+    if (Math.hypot(dx, dy) > 12) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+      holdStartRef.current = null;
+    }
+  }, []);
+
   const handleVideoClick = useCallback((e: React.MouseEvent<HTMLVideoElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     e.preventDefault();
@@ -1921,6 +2029,11 @@ const FeedItem: React.FC<FeedItemProps> = ({
             playsInline
             loop
             preload="metadata"
+            onPointerDown={handleVideoPointerDown}
+            onPointerMove={handleVideoPointerMove}
+            onPointerUp={endHold}
+            onPointerCancel={endHold}
+            onPointerLeave={endHold}
             onClick={handleVideoClick}
             onError={handleVideoError}
           >
@@ -1935,6 +2048,11 @@ const FeedItem: React.FC<FeedItemProps> = ({
               />
             ))}
           </video>
+          {holdMode ? (
+            <div className="feed-hold-badge" aria-live="polite">
+              {holdMode === "rewind" ? "« 4×" : "4× »"}
+            </div>
+          ) : null}
           {captionsOn && activeCue ? (
             <div className="feed-caption" aria-live="polite">
               {activeCue
