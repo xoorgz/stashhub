@@ -1686,6 +1686,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
     let waitTimer: number | undefined;
     let frames = -1;
     let frameSince = 0;
+    let frameSinceAt = 0;
     let lastTime = -1;
     let lastTimeAt = 0;
     let nudgedAt = 0;
@@ -1789,6 +1790,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     const onReset = () => {
       clearWait();
       frames = -1;
+      frameSince = 0;
+      frameSinceAt = 0;
       lastTime = -1;
       lastTimeAt = 0;
     };
@@ -1796,6 +1799,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     const tick = () => {
       if (!started || v.paused || v.ended || v.seeking || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
         frames = -1;
+        frameSince = 0;
+        frameSinceAt = 0;
         lastTime = -1;
         lastTimeAt = 0;
         return;
@@ -1811,14 +1816,22 @@ const FeedItem: React.FC<FeedItemProps> = ({
         recover("clock-frozen");
         return;
       }
-      // 2. Picture frozen: clock advances but decoder delivers no new frames.
+      // 2. Picture frozen: clock advances for FREEZE_AFTER_S of BOTH media time
+      //    and wall-clock time while decoder delivers no new frames. Checking
+      //    wall-clock time prevents false reloads right after a forward seek.
       if (typeof v.getVideoPlaybackQuality === "function") {
         const total = v.getVideoPlaybackQuality().totalVideoFrames;
-        if (total !== frames) {
+        if (frames < 0 || total !== frames) {
           frames = total;
           frameSince = ct;
-        } else if (ct - frameSince >= FREEZE_AFTER_S) {
+          frameSinceAt = nowMs;
+        } else if (
+          ct - frameSince >= FREEZE_AFTER_S &&
+          nowMs - frameSinceAt >= FREEZE_AFTER_S * 1000
+        ) {
           frames = -1;
+          frameSince = 0;
+          frameSinceAt = 0;
           recover("picture-frozen", `&frames=${total}`);
         }
       }
@@ -1830,7 +1843,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
     };
     const onEmptied = () => {
       started = false;
-      clearWait();
+      onReset();
     };
 
     v.addEventListener("waiting", onWaiting);
@@ -1838,6 +1851,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     v.addEventListener("playing", onPlaying);
     v.addEventListener("emptied", onEmptied);
     v.addEventListener("timeupdate", onProgress);
+    v.addEventListener("seeking", onReset);
+    v.addEventListener("seeked", onReset);
     v.addEventListener("pause", onReset);
     v.addEventListener("ended", onReset);
     REPORTED_EVENTS.forEach((name) => v.addEventListener(name, onEvent));
@@ -1850,6 +1865,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
       v.removeEventListener("playing", onPlaying);
       v.removeEventListener("emptied", onEmptied);
       v.removeEventListener("timeupdate", onProgress);
+      v.removeEventListener("seeking", onReset);
+      v.removeEventListener("seeked", onReset);
       v.removeEventListener("pause", onReset);
       v.removeEventListener("ended", onReset);
       REPORTED_EVENTS.forEach((name) => v.removeEventListener(name, onEvent));

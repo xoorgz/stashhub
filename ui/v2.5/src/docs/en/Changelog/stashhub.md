@@ -1,5 +1,6 @@
 ### stashhub v1.5.0
 
+* Feed: fix false-positive picture-frozen reloads after forward seeks by resetting the freeze detector on seek and requiring wall-clock time to elapse.
 * Top bar: replace the Scenes button with a multi-select Performers filter for the Feed (ranked by plays & O's), with a toggle under Settings > Feed Algorithm to switch back to Scenes.
 * Mobile: hide the left sidebar by default and add a top-left toggle button to show or hide it.
 * Feed: long-press left/right edges for 4x rewind/forward and drive the progress bar at 60fps.
