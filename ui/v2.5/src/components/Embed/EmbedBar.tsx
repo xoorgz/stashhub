@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { ConfigurationContext } from "src/hooks/Config";
+import { baseURL } from "src/core/createClient";
 import { MuteOffIcon, MuteOnIcon, NewIcon } from "../Feed/icons";
 import { ACTIVE_EVENT, NEW_KEY, readFlag, writeFlag } from "../TopRightBar/FeedChipIsland";
 import "./EmbedBar.scss";
@@ -18,11 +19,25 @@ if (EMBEDDED) document.documentElement.classList.add("is-embedded");
 
 /** Origin of the app around stashhub once it asks for what plays; nothing is sent before. */
 let reportTo: string | null = null;
-export const reportWatch = (msg: Record<string, unknown>) => {
-  if (reportTo) window.parent.postMessage({ stashhub: "watch", ...msg }, reportTo);
-};
 /** The app around stashhub, learned from its first message; the chip mirror goes there. */
 let hostOrigin: string | null = null;
+const NOW_MS = 5000;
+let lastNow = { scene: "", at: 0 };
+let hostHidden = false;
+export const reportWatch = (msg: Record<string, unknown>) => {
+  if (reportTo) window.parent.postMessage({ stashhub: "watch", ...msg }, reportTo);
+  if (!hostOrigin) return;
+  // Without the report gate: what is on screen, for pop-out and hand-offs, and each O.
+  const scene = typeof msg.scene === "string" ? msg.scene : "";
+  if (msg.type === "o") {
+    window.parent.postMessage({ stashhub: "o", scene, t: msg.t }, hostOrigin);
+    return;
+  }
+  if (msg.type !== "scene" && msg.type !== "state" && msg.type !== "tick") return;
+  if (!scene || (scene === lastNow.scene && Date.now() - lastNow.at < NOW_MS)) return;
+  lastNow = { scene, at: Date.now() };
+  window.parent.postMessage({ stashhub: "now", scene, t: msg.t }, hostOrigin);
+};
 /** The app can shrink stashhub into a small window of its own (it says so on load). */
 let canShrink = false;
 const CAPS_EVENT = "stashhub:caps";
@@ -72,10 +87,41 @@ if (EMBEDDED) {
     }
     // Only while the app asks, i.e. while it is watching along; off stops every report.
     if (e.data?.stashhub === "report") reportTo = e.data.on === false ? null : e.origin;
+    // Open a scene in this frame instead of reloading it; the same scene just plays on.
+    if (e.data?.stashhub === "open" && /^\d+$/.test(String(e.data.scene ?? ""))) {
+      hostHidden = false;
+      const id = String(e.data.scene);
+      const t = Number(e.data.t) > 0 ? `?t=${Math.floor(Number(e.data.t))}` : "";
+      if (window.location.pathname.endsWith(`/feed/${id}`) && !t) {
+        document.dispatchEvent(new CustomEvent(FEED_COMMAND_EVENT, { detail: { cmd: "play" } }));
+      } else {
+        window.history.replaceState(null, "", `${baseURL.replace(/\/$/, "")}/feed/${id}${t}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.dispatchEvent(new CustomEvent(ACTIVE_EVENT));
+      }
+    }
+    // Hidden by the app: hold every video paused until it shows the frame again.
+    if (e.data?.stashhub === "hidden") {
+      hostHidden = true;
+      document.querySelectorAll("video").forEach((v) => v.pause());
+    }
+    if (e.data?.stashhub === "shown") hostHidden = false;
     // Shrunk to a small window: the video and the feed's own rail only.
-    if (e.data?.stashhub === "compact") document.documentElement.classList.toggle("is-compact", !!e.data.on);
+    if (e.data?.stashhub === "compact") {
+      document.documentElement.classList.toggle("is-compact", !!e.data.on);
+      // A picture zoomed before shrinking cannot be pinched back in the small window.
+      if (e.data.on) {
+        document.querySelectorAll(".feed-item").forEach((el) =>
+          el.dispatchEvent(new CustomEvent("feed-zoom", { detail: "reset" })));
+      }
+    }
     queueChips();
   });
+  // The feed starts videos from many places; one listener keeps them paused while hidden.
+  document.addEventListener("play", (e) => {
+    if (hostHidden && e.target instanceof HTMLVideoElement) e.target.pause();
+  }, true);
+  window.addEventListener("pointerdown", () => { hostHidden = false; }, true);
   // In the app's small window two fingers move and pinch the window itself; one finger stays the feed's.
   const compact = () => document.documentElement.classList.contains("is-compact");
   const toHost = (msg: Record<string, unknown>) => {
@@ -131,6 +177,23 @@ if (EMBEDDED) {
     toHost({ stashhub: "zoom", factor: scale / lastScale });
     lastScale = scale;
   }, twoFingers);
+  // Off the feed (scene page, performers, settings) the feed's own reports stop,
+  // so a scene player's events and a slow heartbeat keep the app's sitting alive.
+  const offFeed = () => !document.querySelector(".feed-item");
+  const pageScene = () => window.location.pathname.match(/\/scenes\/(\d+)/)?.[1] ?? "";
+  const onPlayer = (e: Event) => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || !offFeed()) return;
+    const dur = Number.isFinite(v.duration) ? v.duration : 0;
+    reportWatch({ type: e.type, scene: pageScene(), t: v.currentTime, dur });
+  };
+  ["play", "pause", "seeked"].forEach((n) => document.addEventListener(n, onPlayer, true));
+  window.setInterval(() => {
+    if (!offFeed()) return;
+    const v = document.querySelector<HTMLVideoElement>("video");
+    reportWatch({ type: "tick", path: window.location.pathname, scene: pageScene(),
+      t: v?.currentTime ?? 0, paused: v?.paused ?? true });
+  }, 15000);
   // Every other button pressed; the like, O and mute report themselves with more detail.
   document.addEventListener("click", (e) => {
     const el = (e.target as Element | null)?.closest("button, a, [role=button]");
@@ -144,8 +207,8 @@ if (EMBEDDED) {
  *  so picture-in-picture and unmuting keep the tap's user activation. */
 export const FEED_COMMAND_EVENT = "stashhub:feed-command";
 export const FEED_MUTED_EVENT = "stashhub:feed-muted";
-export type FeedCommand = "back10" | "fwd10" | "mute" | "pip";
-const FEED_COMMANDS: readonly string[] = ["back10", "fwd10", "mute", "pip"];
+export type FeedCommand = "back10" | "fwd10" | "mute" | "pip" | "play";
+const FEED_COMMANDS: readonly string[] = ["back10", "fwd10", "mute", "pip", "play"];
 export const isFeedCommand = (c: unknown): c is FeedCommand => FEED_COMMANDS.includes(c as string);
 
 const command = (cmd: FeedCommand) =>

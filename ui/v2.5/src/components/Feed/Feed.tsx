@@ -8,6 +8,7 @@ import { buildQueue, fetchSceneDetails, FeedScene } from "./algorithm";
 import {
   loadFilterChipsFromServer,
   loadAlgorithmSettings,
+  syncAlgorithmFromServer,
   ALGORITHM_SETTINGS_EVENT,
   FilterChip,
 } from "../Settings/SettingsAlgorithmPanel";
@@ -22,10 +23,11 @@ import {
   TrashIcon,
   MuteOffIcon,
   MuteOnIcon,
-  OpenSceneIcon,
+  LinkIcon,
   FastModeIcon,
 } from "./icons";
 import { FeedCcButton } from "./FeedCcButton";
+import { useFeedStarted } from "./feedStart";
 import { FeedInteractiveButton } from "./FeedInteractiveButton";
 import {
   InteractiveContext,
@@ -73,6 +75,13 @@ function newFilterOn(): boolean {
     return false;
   }
 }
+function finishFilterOn(): boolean {
+  try {
+    return localStorage.getItem("feed.filter.finish") === "1";
+  } catch {
+    return false;
+  }
+}
 /** Display name for a scene. Shared so the browser tab and the on-screen
  *  caption can never disagree about what is playing. */
 function sceneTitle(scene: {
@@ -107,6 +116,54 @@ function seekClamped(v: HTMLVideoElement, t: number, mode: SeekMode = "exact") {
   }
   v.currentTime = to;
 }
+
+/** Seek a scene's tile to `t` once its video has metadata. Media events do not
+ *  bubble, so the listener sits on the capture path. */
+function seekWhenReady(sceneId: string, t: number) {
+  const find = () =>
+    document.querySelector<HTMLVideoElement>(
+      `.feed-item[data-scene-id="${CSS.escape(sceneId)}"] video`
+    );
+  const onMeta = (e: Event) => {
+    const v = e.target as HTMLVideoElement;
+    if (v !== find()) return;
+    document.removeEventListener("loadedmetadata", onMeta, true);
+    seekClamped(v, t);
+  };
+  document.addEventListener("loadedmetadata", onMeta, true);
+  window.setTimeout(() => document.removeEventListener("loadedmetadata", onMeta, true), 30_000);
+}
+const LINK_COPIED_MS = 1500;
+const EAGER_TILES = 2;
+const SHARE_T_MIN_S = 5;
+
+/** A token-free link to the scene, starting where it plays now. Uses the
+ *  origin only, so a token path from a framing proxy never ends up in it. */
+function shareLink(sceneId: string, t: number) {
+  const at = t >= SHARE_T_MIN_S ? `?t=${Math.floor(t)}` : "";
+  return `${window.location.origin}/feed/${sceneId}${at}`;
+}
+
+/** Clipboard API where allowed, else the textarea fallback for plain http and frames. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall through */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch { /* ignore */ }
+  ta.remove();
+  return ok;
+}
+
 // A playing video that has waited this long for data is nudged: re-seek with a
 // tiny non-zero delta (WebKit treats a zero-delta seek as a no-op), or reload
 // at the same position if a nudge did not unstick it.
@@ -122,7 +179,6 @@ const NUDGE_HOLD_MS = 15000;
 const REPORTED_EVENTS = ["seeking", "seeked", "waiting", "stalled", "playing", "pause", "suspend", "emptied", "error"];
 const REPORTED_EVENT_COUNT = 8;
 const IMMERSIVE_KEY = "feed.immersive";
-const SKIPPED_TAGS_KEY = "feed.skips.tags";
 const SCENE_SKIPS_KEY = "feed.skips.scenes";
 const SCENE_SKIPS_MAX = 3000;
 const QUEUE_TARGET = 30;
@@ -218,43 +274,6 @@ function markViewed(id: string) {
       while (arr.length > VIEWED_LIMIT) arr.shift();
       localStorage.setItem(VIEWED_KEY, JSON.stringify(arr));
     }
-  } catch {
-    /* ignore */
-  }
-}
-
-/** localStorage map of tagId -> {count, lastAt}. Entries decay after
- *  SKIPPED_TAGS_DECAY_DAYS; reads strip stale entries on the fly. */
-type SkippedTagEntry = { count: number; lastAt: number };
-type SkippedTagMap = Record<string, SkippedTagEntry>;
-function loadSkippedTags(): SkippedTagMap {
-  try {
-    const raw = localStorage.getItem(SKIPPED_TAGS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as SkippedTagMap;
-    const days = Math.max(1, loadAlgorithmSettings().tagSkipDecayDays);
-    const cutoff = Date.now() - days * 86_400_000;
-    const out: SkippedTagMap = {};
-    for (const [tid, entry] of Object.entries(parsed)) {
-      if (entry && typeof entry.count === "number" && entry.lastAt >= cutoff) {
-        out[tid] = entry;
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-function recordTagSkips(tagIds: string[]) {
-  if (!tagIds.length) return;
-  try {
-    const map = loadSkippedTags();
-    const now = Date.now();
-    for (const id of tagIds) {
-      const prev = map[id] ?? { count: 0, lastAt: 0 };
-      map[id] = { count: prev.count + 1, lastAt: now };
-    }
-    localStorage.setItem(SKIPPED_TAGS_KEY, JSON.stringify(map));
   } catch {
     /* ignore */
   }
@@ -419,17 +438,6 @@ function setLastOAt(id: string, ts: number) {
     localStorage.setItem(O_LAST_KEY(id), String(ts));
   } catch {
     /* ignore */
-  }
-}
-
-async function setSceneRating(id: string, rating100: number) {
-  try {
-    await client.mutate<GQL.SceneUpdateMutation, GQL.SceneUpdateMutationVariables>({
-      mutation: GQL.SceneUpdateDocument,
-      variables: { input: { id, rating100 } },
-    });
-  } catch (e) {
-    console.warn("[feed] setRating failed", e);
   }
 }
 
@@ -616,6 +624,8 @@ interface FeedItemProps {
   onSpawnDrops: (x: number, y: number, count: number) => void;
   immersive: boolean;
   onToggleImmersive: () => void;
+  // First tiles load their poster, waveform and captions at once; the rest wait.
+  eager: boolean;
 }
 
 // On a phone the overlay gets out of the way fast and a tap brings it back.
@@ -626,7 +636,7 @@ const META_FADE_MS = TOUCH ? 1000 : 10000;
 const WATCH_TICK_MS = 2000;
 const WATCH_STATE_MS = 15000;
 
-const FeedItem: React.FC<FeedItemProps> = ({
+const FeedItemBody: React.FC<FeedItemProps> = ({
   scene,
   fastModeEnabled,
   hqOverride,
@@ -644,10 +654,12 @@ const FeedItem: React.FC<FeedItemProps> = ({
   onSpawnDrops,
   immersive,
   onToggleImmersive,
+  eager,
 }) => {
   const itemRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef<HTMLDivElement | null>(null);
@@ -771,19 +783,21 @@ const FeedItem: React.FC<FeedItemProps> = ({
   // First frame rather than the normal cover, which is taken 20% in and makes
   // the picture jump when playback starts. The route falls back to the cover
   // for any scene without a still yet.
+  const assetsOn = useFeedStarted() || eager;
   const posterSrc = useMemo(() => {
+    if (!assetsOn) return "";
     const shot = relativize(scene.paths.screenshot);
     if (!shot) return shot;
     return shot.replace(/\/screenshot(?=$|[?#])/, "/poster.fast");
-  }, [scene.paths.screenshot]);
+  }, [scene.paths.screenshot, assetsOn]);
 
   // Loudness envelope for the seek bar, pre-generated next to the fast copy.
   // Missing for a scene that has none, in which case the bar stays flat.
   const waveformSrc = useMemo(() => {
     const shot = relativize(scene.paths.screenshot);
-    if (!shot) return "";
+    if (!shot || !assetsOn) return "";
     return shot.replace(/\/screenshot(?=$|[?#])/, "/waveform");
-  }, [scene.paths.screenshot]);
+  }, [scene.paths.screenshot, assetsOn]);
 
   const [peaks, setPeaks] = useState<number[] | null>(null);
 
@@ -1091,6 +1105,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     };
 
     const onDown = (e: PointerEvent) => {
+      // In the framing app's small window two fingers resize the window, not the picture.
+      if (document.documentElement.classList.contains("is-compact")) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) {
         startDist = dist();
@@ -1403,7 +1419,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
   // Fetch funscript JSON when interactive is toggled on for a scene that has one.
   // Stores the raw action timeline for position interpolation.
   useEffect(() => {
-    if (!interactiveOn || !scene.paths.funscript) {
+    if (!interactiveOn || !scene.interactive || !scene.paths.funscript) {
       funscriptActionsRef.current = null;
       setFunscriptReady(false);
       return;
@@ -1420,7 +1436,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
       } catch { /* ignore */ }
     })();
     return () => { cancelled = true; };
-  }, [interactiveOn, scene.paths.funscript]);
+  }, [interactiveOn, scene.interactive, scene.paths.funscript]);
 
   // Interpolate funscript position from current video time on each timeupdate.
   // Binary-searches the action timeline for a smooth 0-100 value to drive the
@@ -1588,12 +1604,9 @@ const FeedItem: React.FC<FeedItemProps> = ({
       const viewed = sceneViewedTotalRef.current;
       const threshold = Math.max(1, loadAlgorithmSettings().skipThresholdSec);
       if (viewed >= threshold) return;
-      if (scene.tags && scene.tags.length > 0) {
-        recordTagSkips(scene.tags.map((t) => t.id));
-      }
       recordSceneSkip(scene.id, viewed);
     };
-  }, [scene.id, scene.tags]);
+  }, [scene.id]);
 
   // A like whose hearts rise from (x, y): the rail heart or the floating one.
   const likeAt = useCallback(
@@ -1611,7 +1624,6 @@ const FeedItem: React.FC<FeedItemProps> = ({
           for (let wave = 0; wave < 4; wave++) {
             window.setTimeout(() => onSpawnHearts(x, y, 5), 80 * wave);
           }
-          setSceneRating(scene.id, 100);
         }
       });
     },
@@ -2054,7 +2066,7 @@ const FeedItem: React.FC<FeedItemProps> = ({
             onClick={handleVideoClick}
             onError={handleVideoError}
           >
-            {(scene.captions ?? []).map((c, i) => (
+            {(assetsOn ? scene.captions ?? [] : []).map((c, i) => (
               <track
                 key={`${c.language_code}-${c.caption_type}-${i}`}
                 kind="captions"
@@ -2235,13 +2247,22 @@ const FeedItem: React.FC<FeedItemProps> = ({
             <span className="feed-count">{playCount}</span>
           </div>
 
-          <Link
+          <button
+            type="button"
             className="feed-action feed-open-btn"
-            to={`/scenes/${scene.id}`}
-            title="Open scene"
+            title={linkCopied ? "Link copied" : "Copy link"}
+            aria-label={linkCopied ? "Link copied" : "Copy link"}
+            onClick={(e) => {
+              e.preventDefault();
+              copyText(shareLink(scene.id, videoRef.current?.currentTime ?? 0)).then((ok) => {
+                if (!ok) return;
+                setLinkCopied(true);
+                window.setTimeout(() => setLinkCopied(false), LINK_COPIED_MS);
+              });
+            }}
           >
-            <OpenSceneIcon />
-          </Link>
+            <LinkIcon copied={linkCopied} />
+          </button>
 
           <button
             type="button"
@@ -2402,6 +2423,8 @@ const FeedItem: React.FC<FeedItemProps> = ({
     </div>
   );
 };
+// Memo: like and O bursts re-render the feed root, not every mounted tile.
+const FeedItem = React.memo(FeedItemBody);
 
 export const Feed: React.FC = () => {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -2629,11 +2652,13 @@ export const Feed: React.FC = () => {
   // reads, and rebuild the queue whenever the active chip changes.
   useEffect(() => {
     let cancelled = false;
-    function mirrorServerChips(server: FilterChip[]) {
+    /** Writes the server chips to the local cache; true when they differed. */
+    function mirrorServerChips(server: FilterChip[]): boolean {
       try {
         const cur = JSON.parse(
           localStorage.getItem("algorithm.settings") || "{}"
         );
+        if (JSON.stringify(cur.filterChips) === JSON.stringify(server)) return false;
         localStorage.setItem(
           "algorithm.settings",
           JSON.stringify({ ...cur, filterChips: server })
@@ -2641,11 +2666,15 @@ export const Feed: React.FC = () => {
       } catch {
         /* ignore */
       }
+      return true;
     }
+    // Rebuild only on a real change: an unconditional bump ran buildQueue twice per open.
     loadFilterChipsFromServer().then((server) => {
       if (cancelled || !server) return;
-      mirrorServerChips(server);
-      setReloadKey((k) => k + 1);
+      if (mirrorServerChips(server)) setReloadKey((k) => k + 1);
+    });
+    syncAlgorithmFromServer().then((changed) => {
+      if (!cancelled && changed) setReloadKey((k) => k + 1);
     });
     function onSettingsChange() {
       loadFilterChipsFromServer().then((server) => {
@@ -2725,6 +2754,8 @@ export const Feed: React.FC = () => {
       const v = item?.querySelector<HTMLVideoElement>("video");
       if (c === "mute") {
         setMuted((m) => !m);
+      } else if (c === "play") {
+        v?.play().catch(() => {});
       } else if (c === "pip") {
         const pv = v as (HTMLVideoElement & { webkitSetPresentationMode?: (m: string) => void; webkitPresentationMode?: string }) | undefined;
         if (document.pictureInPictureElement) {
@@ -2816,6 +2847,18 @@ export const Feed: React.FC = () => {
         if (m) urlScene = m[1];
         else urlScene = new URLSearchParams(window.location.search).get("scene") || "";
       } catch { /* ignore */ }
+      // ?t=<seconds> starts the deep-linked scene there, for hand-offs from a framing app.
+      let startAt = 0;
+      try {
+        startAt = Math.max(0, Number(new URLSearchParams(window.location.search).get("t")) || 0);
+      } catch { /* ignore */ }
+      if (startAt > 0) {
+        // Read once: persistCurrent carries the query to later scenes.
+        const q = new URLSearchParams(window.location.search);
+        q.delete("t");
+        const rest = q.toString();
+        window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : ""));
+      }
       // Deep link only. The feed deliberately does NOT remember where you were:
       // resuming on the last scene made every open replay the same tail, which
       // is half of why the feed felt like it looped. A fresh queue every time.
@@ -2825,7 +2868,12 @@ export const Feed: React.FC = () => {
       const exclude = new Set(viewed);
       if (savedId) exclude.add(savedId);
       let debug = `viewed:${viewed.size} savedId:${savedId || "(none)"}`;
-      let ids = await buildQueue({ targetCount: QUEUE_TARGET, exclude });
+      let ids = await buildQueue({
+        targetCount: QUEUE_TARGET,
+        exclude,
+        sessionExclude: new Set(savedId ? [savedId] : []),
+        quick: true,
+      });
       if (cancelled) return;
       // Nothing fresh left (everything viewed / recently-played)? Recycle so
       // the feed still opens with a reshuffled library instead of empty.
@@ -2851,6 +2899,8 @@ export const Feed: React.FC = () => {
       details.forEach((s) => loadedIds.add(s.id));
       setScenes(details.map(withUid));
       setFeedState(details.length ? "ready" : "empty");
+      // After the swap, so an old tile of the same scene cannot take the seek.
+      if (savedId && startAt > 0) seekWhenReady(savedId, startAt);
 
       // After paint, jump-scroll to the saved scene
       if (savedId && details.length) {
@@ -2947,13 +2997,13 @@ export const Feed: React.FC = () => {
     try {
       const viewed = getViewed();
       const exclude = new Set([...viewed, ...loadedIds]);
-      let ids = await buildQueue({ targetCount: 20, exclude });
+      let ids = await buildQueue({ targetCount: 20, exclude, sessionExclude: loadedIds });
       let details = await fetchSceneDetails(ids);
       if (details.length === 0) {
         // Buckets draw a page each; one page can come back fully watched. A
         // wider draw reseeds the random bucket and pulls deeper ranked pages,
         // which is nearly always enough to avoid replaying anything.
-        ids = await buildQueue({ targetCount: 60, exclude });
+        ids = await buildQueue({ targetCount: 60, exclude, sessionExclude: loadedIds });
         details = await fetchSceneDetails(ids);
       }
       // An empty build is far more often a failure than an exhausted library.
@@ -2978,7 +3028,7 @@ export const Feed: React.FC = () => {
         // Reset the viewed history as well. Without this the very next refill
         // lands here again, because `viewed` still covers the whole library,
         // and the feed just keeps re-drawing the same small recycled pool.
-        startNewViewedCycle(recentList);
+        if (!finishFilterOn()) startNewViewedCycle(recentList);
         ids = await buildQueue({ targetCount: 20, exclude: recent, recycle: true });
         details = await fetchSceneDetails(ids);
       }
@@ -3540,12 +3590,16 @@ export const Feed: React.FC = () => {
       });
     }
     setDrops((prev) => [...prev, ...fresh]);
-    fresh.forEach((p) => {
-      window.setTimeout(() => {
-        setDrops((prev) => prev.filter((d) => d.id !== p.id));
-      }, p.dur + 60);
-    });
+    const gone = new Set(fresh.map((p) => p.id));
+    window.setTimeout(() => {
+      setDrops((prev) => prev.filter((d) => !gone.has(d.id)));
+    }, Math.max(...fresh.map((p) => p.dur)) + 60);
   }, []);
+
+  const removeScene = useCallback(
+    (sid: string) => setScenes((prev) => prev.filter((x) => x.id !== sid)),
+    []
+  );
 
   // Heart particle spawner
   const heartIdRef = useRef(0);
@@ -3566,11 +3620,10 @@ export const Feed: React.FC = () => {
       });
     }
     setHearts((prev) => [...prev, ...fresh]);
-    fresh.forEach((p) => {
-      window.setTimeout(() => {
-        setHearts((prev) => prev.filter((h) => h.id !== p.id));
-      }, p.dur + 60);
-    });
+    const gone = new Set(fresh.map((p) => p.id));
+    window.setTimeout(() => {
+      setHearts((prev) => prev.filter((h) => !gone.has(h.id)));
+    }, Math.max(...fresh.map((p) => p.dur)) + 60);
   }, []);
 
   return (
@@ -3579,8 +3632,9 @@ export const Feed: React.FC = () => {
       ref={rootRef}
     >
       <div className="feed-track" ref={trackRef}>
-        {scenes.map((s) => (
+        {scenes.map((s, i) => (
           <FeedItem
+            eager={i < EAGER_TILES}
             key={s.__uid}
             scene={s}
             fastModeEnabled={fastModeEnabled}
@@ -3596,9 +3650,7 @@ export const Feed: React.FC = () => {
             onToggleInteractive={toggleInteractive}
             onSpawnHearts={spawnHearts}
             onSpawnDrops={spawnDrops}
-            onDeleted={(sid) =>
-              setScenes((prev) => prev.filter((x) => x.id !== sid))
-            }
+            onDeleted={removeScene}
             immersive={immersive}
             onToggleImmersive={toggleImmersive}
           />

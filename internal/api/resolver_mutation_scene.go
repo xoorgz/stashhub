@@ -1013,6 +1013,8 @@ func (r *mutationResolver) SceneResetPlayCount(ctx context.Context, id string) (
 	return ret, nil
 }
 
+const likePromoteAt = 5
+
 // adjustSceneLikeCount applies a delta or sets an explicit value on the
 // scenes.like_count column inside a transaction and returns the new value.
 func adjustSceneLikeCount(ctx context.Context, r *mutationResolver, id string, delta int, setValue *int) (int, error) {
@@ -1042,10 +1044,13 @@ func adjustSceneLikeCount(ctx context.Context, r *mutationResolver, id string, d
 			next = 0
 		}
 
-		// Touch updated_at via the standard partial update.
-		if _, err := qb.UpdatePartial(ctx, sceneID, models.ScenePartial{
-			UpdatedAt: models.NewOptionalTime(time.Now()),
-		}); err != nil {
+		// Touch updated_at via the standard partial update. A scene reaching
+		// likePromoteAt likes is rated 100 once, whichever client sent the like.
+		partial := models.ScenePartial{UpdatedAt: models.NewOptionalTime(time.Now())}
+		if delta > 0 && scene.LikeCount < likePromoteAt && next >= likePromoteAt && (scene.Rating == nil || *scene.Rating < 100) {
+			partial.Rating = models.NewOptionalInt(100)
+		}
+		if _, err := qb.UpdatePartial(ctx, sceneID, partial); err != nil {
 			return err
 		}
 

@@ -1,5 +1,20 @@
 ### stashhub v1.5.0
 
+* Feed algorithm settings are stored on the server, shared by every device and the framing app.
+* Add FINISH chip: only scenes with an earlier O or the hottest tag.
+* Feed: copy-link button replaces the open-scene arrow.
+* Remove tag-skip hiding, which hid a third of the library.
+* Unwatched source keeps to scenes added in the last 30 days.
+* Feed queues fetch only scene ids, about 150x less data.
+* Five likes rate a scene 100 on the server, from any client.
+* Framed: /feed/<id>?t= starts the scene at that second.
+* Framed: the app always hears the scene on screen and each O.
+* Framed: the app can open a scene in place and pause the feed.
+* Framed: a scene page keeps a watch-together sitting alive.
+* Feed: likes and O bursts no longer re-render every tile.
+* Feed: no funscript request for scenes without one.
+* Feed: first video starts sooner, later tiles load after it.
+* Framed: no video pinch zoom in the small window.
 * Feed: fix false-positive picture-frozen reloads after forward seeks by resetting the freeze detector on seek and requiring wall-clock time to elapse.
 * Top bar: replace the Scenes button with a multi-select Performers filter for the Feed (ranked by plays & O's), with a toggle under Settings > Feed Algorithm to switch back to Scenes.
 * Mobile: hide the left sidebar by default and add a top-left toggle button to show or hide it.

@@ -229,13 +229,17 @@ export const FastModeIcon: React.FC<{ filled?: boolean }> = ({ filled }) => (
   </svg>
 );
 
-/** TikTok-style forward arrow (open scene) */
-export const OpenSceneIcon: React.FC = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" width="20" height="20">
-    <path
-      fillRule="evenodd"
-      d="M10.938 3.175a.674.674 0 0 1 1.138-.488l6.526 6.215c.574.547.554 1.47-.043 1.991l-6.505 5.676a.674.674 0 0 1-1.116-.508V13.49s-6.985-1.258-9.225 2.854c-.209.384-1.023.518-.857-1.395.692-3.52 2.106-9.017 10.082-9.017z"
-      clipRule="evenodd"
-    />
+/** Chain link (copy share link); `copied` swaps in a check mark. */
+export const LinkIcon: React.FC<{ copied?: boolean }> = ({ copied }) => (
+  <svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {copied ? (
+      <path d="M20 6 9 17l-5-5" />
+    ) : (
+      <>
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </>
+    )}
   </svg>
 );

@@ -915,6 +915,7 @@ export const useSceneSaveActivity = () =>
  *  and rewrites the SlimSceneData fragment so list views and the detail page
  *  pick up the new value without a refetch. Evicts FindScenes so filters that
  *  depend on like_count ordering refresh. */
+const LIKE_PROMOTE_AT = 5;
 export const useSceneIncrementLike = () =>
   GQL.useSceneIncrementLikeMutation({
     update(cache, result, { variables }) {
@@ -928,6 +929,10 @@ export const useSceneIncrementLike = () =>
           fields: {
             like_count() {
               return next;
+            },
+            // The server rates a scene 100 when it reaches 5 likes.
+            rating100(cur: number | null) {
+              return next === LIKE_PROMOTE_AT ? 100 : cur;
             },
           },
         });

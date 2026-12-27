@@ -64,15 +64,13 @@ export interface AlgorithmSettings {
   skipThresholdSec: number;
   skipHalfLifeDays: number;
   skipMaxSuppress: number;
-  tagSkipEnabled: boolean;
-  tagSkipMinCount: number;
-  tagSkipDecayDays: number;
   staleEnabled: boolean;
   staleWeight: number;
   staleMinDays: number;
   randomWeight: number;
   hottestTagName: string;
-  hottestTagId?: string;
+  // null: cleared, use the tag named hottestTagName.
+  hottestTagId?: string | null;
   topRatingMin: number;
   excludeRecentlyPlayed: boolean;
   excludeRecentlyPlayedDays: number;
@@ -113,9 +111,6 @@ export const DEFAULT_ALGORITHM_SETTINGS: AlgorithmSettings = {
   skipThresholdSec: 10,
   skipHalfLifeDays: 7,
   skipMaxSuppress: 85,
-  tagSkipEnabled: true,
-  tagSkipMinCount: 3,
-  tagSkipDecayDays: 30,
   staleEnabled: true,
   staleWeight: 2,
   staleMinDays: 30,
@@ -130,6 +125,54 @@ export const DEFAULT_ALGORITHM_SETTINGS: AlgorithmSettings = {
     { label: "", iconName: "", tagIds: [], weight: 3, mode: "strict" },
   ],
 };
+
+// Everything but the chips, which keep their own key.
+export const ALGORITHM_UI_KEY = "stashhub.algorithm";
+
+async function readServerUi(path: readonly string[]): Promise<unknown> {
+  try {
+    const r = await getClient().query<GQL.ConfigurationQuery>({
+      query: GQL.ConfigurationDocument,
+      // A long-open tab must not hydrate from, and then write back, a stale copy.
+      fetchPolicy: "network-only",
+    });
+    let node: unknown = r.data?.configuration?.ui ?? {};
+    for (const part of path) {
+      if (!node || typeof node !== "object") return null;
+      node = (node as Record<string, unknown>)[part];
+    }
+    return node;
+  } catch {
+    return null;
+  }
+}
+
+/** Pull the server copy into the local cache so the iPhone, the framed app
+ *  and the desktop all run the same settings. Returns true when it changed. */
+export async function syncAlgorithmFromServer(): Promise<boolean> {
+  const server = await readServerUi(["stashhub", "algorithm"]);
+  if (!server || typeof server !== "object") return false;
+  const cur = loadAlgorithmSettings();
+  const next = { ...cur, ...(server as Partial<AlgorithmSettings>), filterChips: cur.filterChips };
+  const raw = JSON.stringify(next);
+  if (raw === localStorage.getItem(ALGORITHM_SETTINGS_KEY)) return false;
+  try {
+    localStorage.setItem(ALGORITHM_SETTINGS_KEY, raw);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** The part of the settings the server stores, as compared JSON. */
+const serverPart = (s: AlgorithmSettings) => {
+  const { filterChips: _chips, ...rest } = s;
+  return JSON.stringify(rest);
+};
+
+export async function saveAlgorithmToServer(s: AlgorithmSettings): Promise<void> {
+  await saveUiToServer(ALGORITHM_UI_KEY, JSON.parse(serverPart(s)));
+}
 
 export function loadAlgorithmSettings(): AlgorithmSettings {
   try {
@@ -181,30 +224,21 @@ function sanitizeChips(input: unknown): FilterChip[] | null {
  *  null on any error, leaving the caller to keep whatever it already had.
  *  Note we use the Apollo client directly so this works outside React. */
 export async function loadFilterChipsFromServer(): Promise<FilterChip[] | null> {
-  try {
-    const r = await getClient().query<GQL.ConfigurationQuery>({
-      query: GQL.ConfigurationDocument,
-      fetchPolicy: "cache-first",
-    });
-    let node: unknown = r.data?.configuration?.ui ?? {};
-    for (const part of FILTER_CHIPS_UI_PATH) {
-      if (!node || typeof node !== "object") return null;
-      node = (node as Record<string, unknown>)[part];
-    }
-    return sanitizeChips(node);
-  } catch {
-    return null;
-  }
+  return sanitizeChips(await readServerUi(FILTER_CHIPS_UI_PATH));
 }
 
 /** Persist filterChips to the DB via configureUISetting. Side-effect: also
  *  writes the value back into the cached Configuration.ui blob so other
  *  consumers reading from the cache pick up the change immediately. */
 export async function saveFilterChipsToServer(chips: FilterChip[]): Promise<void> {
+  await saveUiToServer(FILTER_CHIPS_UI_KEY, chips);
+}
+
+async function saveUiToServer(key: string, value: unknown): Promise<void> {
   try {
     await getClient().mutate<GQL.ConfigureUiSettingMutation>({
       mutation: GQL.ConfigureUiSettingDocument,
-      variables: { key: FILTER_CHIPS_UI_KEY, value: chips },
+      variables: { key, value },
       update: (cache, result) => {
         const next = result.data?.configureUISetting;
         if (!next) return;
@@ -315,20 +349,23 @@ export const SettingsAlgorithmPanel: React.FC = () => {
   const [s, setS] = useState<AlgorithmSettings>(() => loadAlgorithmSettings());
   const { ui, saveUI } = useSettings();
 
-  // Chip defs are DB-backed; on mount, pull whatever's stored server-side
-  // and merge into local state. Other algorithm settings stay in
-  // localStorage (per-device tuning rather than per-account preference).
+  // Settings are DB-backed so every device runs the same feed; localStorage
+  // is only the cache buildQueue reads. Pull the server copy on mount.
   const chipHydrated = useRef(false);
+  // Last server-side value, and an edit still waiting for the slider debounce.
+  const sentRef = useRef("");
+  const pendingRef = useRef<AlgorithmSettings | null>(null);
   useEffect(() => {
     let cancelled = false;
-    loadFilterChipsFromServer().then((chips) => {
-      if (cancelled || !chips) {
+    Promise.all([loadFilterChipsFromServer(), syncAlgorithmFromServer()]).then(
+      ([chips]) => {
+        if (cancelled) return;
+        const fresh = loadAlgorithmSettings();
+        setS(chips ? { ...fresh, filterChips: chips } : fresh);
+        sentRef.current = serverPart(fresh);
         chipHydrated.current = true;
-        return;
       }
-      setS((prev) => ({ ...prev, filterChips: chips }));
-      chipHydrated.current = true;
-    });
+    );
     return () => {
       cancelled = true;
     };
@@ -364,6 +401,23 @@ export const SettingsAlgorithmPanel: React.FC = () => {
     saveFilterChipsToServer(s.filterChips);
   }, [s.filterChips]);
 
+  // Sliders fire on every step; write the server copy once they settle, only
+  // when it differs, and flush a pending write when the panel closes.
+  const flushAlgorithm = useCallback(() => {
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    if (!p || serverPart(p) === sentRef.current) return;
+    sentRef.current = serverPart(p);
+    saveAlgorithmToServer(p);
+  }, []);
+  useEffect(() => {
+    if (!chipHydrated.current) return;
+    pendingRef.current = s;
+    const t = window.setTimeout(flushAlgorithm, 600);
+    return () => window.clearTimeout(t);
+  }, [s, flushAlgorithm]);
+  useEffect(() => flushAlgorithm, [flushAlgorithm]);
+
   const update = useCallback(
     <K extends keyof AlgorithmSettings>(k: K, v: AlgorithmSettings[K]) => {
       setS((prev) => ({ ...prev, [k]: v }));
@@ -371,7 +425,10 @@ export const SettingsAlgorithmPanel: React.FC = () => {
     []
   );
 
-  const reset = useCallback(() => setS(DEFAULT_ALGORITHM_SETTINGS), []);
+  const reset = useCallback(
+    () => setS((prev) => ({ ...DEFAULT_ALGORITHM_SETTINGS, filterChips: prev.filterChips })),
+    []
+  );
 
   // Explicit Save button: settings are already persisted on every change,
   // but a user-driven action is still worth supporting both because some
@@ -382,6 +439,8 @@ export const SettingsAlgorithmPanel: React.FC = () => {
   const onSaveClick = useCallback(() => {
     save(s);
     saveFilterChipsToServer(s.filterChips);
+    sentRef.current = serverPart(s);
+    saveAlgorithmToServer(s);
     flashSaved();
     Toast.success("Algorithm settings saved");
   }, [s, flashSaved, Toast]);
@@ -412,6 +471,13 @@ export const SettingsAlgorithmPanel: React.FC = () => {
           subHeading="Replaces the funscript filter with NEW: videos added in the last 60 days or played at most twice, in random order."
           checked={ui.showFeedNewFilter ?? false}
           onChange={(v) => saveUI({ showFeedNewFilter: v })}
+        />
+        <BooleanSetting
+          id="show-feed-finish-filter"
+          heading="Show finish filter"
+          subHeading="Adds a drop chip to the top bar: only videos that already led to an O or carry the hottest tag, in random order."
+          checked={ui.showFeedFinishFilter ?? true}
+          onChange={(v) => saveUI({ showFeedFinishFilter: v })}
         />
         <BooleanSetting
           id="show-feed-random-filter"
@@ -686,71 +752,6 @@ export const SettingsAlgorithmPanel: React.FC = () => {
         </div>
         <div className="setting">
           <div>
-            <h3>Hide heavily skipped tags</h3>
-            <div className="value">
-              Separate from scene demotion, and much blunter: once a tag has
-              collected enough skips, every scene carrying it is dropped from
-              the queue outright. Turn off if it is hiding too much.
-            </div>
-          </div>
-          <div>
-            <Form.Switch
-              id="algo-tag-skip-on"
-              checked={s.tagSkipEnabled}
-              onChange={(e) => update("tagSkipEnabled", e.target.checked)}
-              label=""
-            />
-          </div>
-        </div>
-        <div className="setting">
-          <div>
-            <h3>Skips before a tag is hidden</h3>
-            <div className="value">
-              How many skipped scenes a tag needs before it is blocked. Low
-              numbers block whole tags off a couple of mis-swipes.
-            </div>
-          </div>
-          <div>
-            <Form.Control
-              type="number"
-              min={1}
-              max={50}
-              step={1}
-              value={s.tagSkipMinCount}
-              onChange={(e) => {
-                const n = parseInt(e.target.value, 10);
-                if (Number.isFinite(n) && n >= 1 && n <= 50)
-                  update("tagSkipMinCount", n);
-              }}
-              style={{ width: 100 }}
-            />
-          </div>
-        </div>
-        <div className="setting">
-          <div>
-            <h3>Tag skip memory</h3>
-            <div className="value">
-              Days a tag skip is remembered before it is forgotten entirely.
-            </div>
-          </div>
-          <div>
-            <Form.Control
-              type="number"
-              min={1}
-              max={365}
-              step={1}
-              value={s.tagSkipDecayDays}
-              onChange={(e) => {
-                const n = parseInt(e.target.value, 10);
-                if (Number.isFinite(n) && n >= 1 && n <= 365)
-                  update("tagSkipDecayDays", n);
-              }}
-              style={{ width: 100 }}
-            />
-          </div>
-        </div>
-        <div className="setting">
-          <div>
             <h3>Hottest tag</h3>
             <div className="value">
               Tag used by the Hottest bucket. Defaults to a tag named "hottest"
@@ -765,7 +766,7 @@ export const SettingsAlgorithmPanel: React.FC = () => {
                 const first = items?.[0] as { id?: string; name?: string } | undefined;
                 setS((prev) => ({
                   ...prev,
-                  hottestTagId: first?.id,
+                  hottestTagId: first?.id ?? null,
                   hottestTagName: first?.name ?? prev.hottestTagName,
                 }));
               }}
@@ -1126,7 +1127,7 @@ export const SettingsAlgorithmPanel: React.FC = () => {
           <div>
             <h3>Reset to defaults</h3>
             <div className="value">
-              Restore default weights and thresholds. No data is modified.
+              Restore the default weights. Filter chips and data stay.
             </div>
           </div>
           <div>

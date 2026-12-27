@@ -47,6 +47,8 @@ export interface IUIConfig {
   showFeedNewFilter?: boolean;
   // stashhub: RANDOM chip after the tag chips, the whole library shuffled
   showFeedRandomFilter?: boolean;
+  // stashhub: FINISH chip, only scenes with an earlier O or the hottest tag
+  showFeedFinishFilter?: boolean;
   // stashhub: replace top-right Scenes button with Performers filter (default on)
   topBarPerformersFilter?: boolean;
 

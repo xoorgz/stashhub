@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useHistory, useLocation } from "react-router-dom";
 import * as GQL from "src/core/generated-graphql";
 import { getClient } from "src/core/StashService";
+import { useFeedStarted } from "../Feed/feedStart";
 import { ListFilterModel } from "src/models/list-filter/filter";
 import { PerformerIsMissingCriterionOption } from "src/models/list-filter/criteria/is-missing";
 import { OrganizedCriterionOption } from "src/models/list-filter/criteria/organized";
@@ -158,17 +159,20 @@ export const NotificationBell: React.FC = () => {
     fetchCounts(settings).then(setCounts);
   }, [settings]);
 
-  // Initial + periodic
+  // Counts wait for the first feed video, so they do not queue ahead of its stream.
+  const started = useFeedStarted();
+
+  // Periodic; the route effect below does the first fetch.
   useEffect(() => {
-    refresh();
+    if (!started) return;
     const t = window.setInterval(refresh, REFRESH_MS);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [refresh, started]);
 
   // Route change → refresh (catches delete-and-navigate flows)
   useEffect(() => {
-    refresh();
-  }, [location.pathname, refresh]);
+    if (started) refresh();
+  }, [location.pathname, refresh, started]);
 
   // Tab focus / visibility → refresh
   useEffect(() => {

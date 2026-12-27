@@ -14,14 +14,21 @@ export interface BuildQueueOpts {
   targetCount?: number;
   exclude?: Set<string>;
   // Endless-feed recycle pass: skip the exclusions that deliberately shrink
-  // the candidate pool (recently-played, skip-learning) so the whole library
-  // is reshuffled once fresh material runs out. Buckets still apply.
+  // the candidate pool (recently-played) so the whole library is reshuffled
+  // once fresh material runs out. Buckets still apply.
   recycle?: boolean;
+  // Scenes already in this session's queue; FINISH holds back only these.
+  sessionExclude?: Set<string>;
+  // First queue of an open: skips affinity, its 3 serial round trips delay the first video.
+  quick?: boolean;
 }
 
 // NEW chip: added within NEW_DAYS, or played at most NEW_MAX_PLAYS times.
 const NEW_DAYS = 60;
 const NEW_MAX_PLAYS = 2;
+const UNWATCHED_MAX_AGE_DAYS = 30;
+const FINISH_HOLD_BACK = 10;
+const DAY_MS = 86400_000;
 
 let cachedHottestTagId: { name: string; id: string | null } | null = null;
 
@@ -59,18 +66,49 @@ interface BucketOpts {
 // Library size, fetched once. Ranked buckets need it to walk their whole
 // ranking instead of stopping at a few hardcoded pages. The promise is cached
 // so the first batch of concurrent ranked fetches shares one query.
-let totalCountPromise: Promise<number> | null = null;
-function totalSceneCount(): Promise<number> {
-  if (!totalCountPromise) {
-    totalCountPromise = client
-      .query<GQL.FindScenesQuery, GQL.FindScenesQueryVariables>({
-        query: GQL.FindScenesDocument,
-        variables: { filter: { per_page: 1, page: 1 }, scene_filter: {} },
+// Counts only steer which page a bucket reads, so a day-old count is fine.
+// Kept per device for the day, which saves the count round trip at each open.
+const COUNTS_KEY = "feed.counts";
+type DayCounts = { day: string; counts: Record<string, number> };
+const today = () => new Date().toISOString().slice(0, 10);
+
+function readCounts(): DayCounts {
+  try {
+    const c = JSON.parse(localStorage.getItem(COUNTS_KEY) || "null") as DayCounts | null;
+    if (c && c.day === today()) return c;
+  } catch { /* ignore */ }
+  return { day: today(), counts: {} };
+}
+
+const countRequests = new Map<string, Promise<number>>();
+function countFor(sceneFilter: GQL.SceneFilterType): Promise<number> {
+  const key = JSON.stringify(sceneFilter);
+  const stored = readCounts().counts[key];
+  if (stored !== undefined) return Promise.resolve(stored);
+  let hit = countRequests.get(key);
+  if (!hit) {
+    hit = client
+      .query<GQL.FindSceneIDsQuery, GQL.FindSceneIDsQueryVariables>({
+        query: GQL.FindSceneIDsDocument,
+        variables: { filter: { per_page: 0, page: 1 }, scene_filter: sceneFilter },
       })
-      .then((r) => r.data.findScenes.count)
+      .then((r) => {
+        const n = r.data.findScenes.count;
+        try {
+          const c = readCounts();
+          c.counts[key] = n;
+          localStorage.setItem(COUNTS_KEY, JSON.stringify(c));
+        } catch { /* ignore */ }
+        return n;
+      })
       .catch(() => 0);
+    countRequests.set(key, hit);
   }
-  return totalCountPromise;
+  return hit;
+}
+
+function totalSceneCount(): Promise<number> {
+  return countFor({});
 }
 
 // Rows a bucket's own filter matches. Paging against the library total instead
@@ -78,21 +116,8 @@ function totalSceneCount(): Promise<number> {
 // 2676 scenes, "top O-count" ~180, so the computed page exceeded their last
 // real page early on, came back empty, and fell back to page 1 forever. That
 // is what pinned the feed to the same few hundred scenes.
-const bucketCountCache = new Map<string, Promise<number>>();
 function bucketCount(sceneFilter: GQL.SceneFilterType): Promise<number> {
-  const key = JSON.stringify(sceneFilter);
-  let hit = bucketCountCache.get(key);
-  if (!hit) {
-    hit = client
-      .query<GQL.FindScenesQuery, GQL.FindScenesQueryVariables>({
-        query: GQL.FindScenesDocument,
-        variables: { filter: { per_page: 1, page: 1 }, scene_filter: sceneFilter },
-      })
-      .then((r) => r.data.findScenes.count)
-      .catch(() => 0);
-    bucketCountCache.set(key, hit);
-  }
-  return hit;
+  return countFor(sceneFilter);
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -120,9 +145,10 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 async function fetchBucket(opts: BucketOpts): Promise<string[]> {
   return withTimeout(
     client
-      .query<GQL.FindScenesQuery, GQL.FindScenesQueryVariables>({
-        query: GQL.FindScenesDocument,
+      .query<GQL.FindSceneIDsQuery, GQL.FindSceneIDsQueryVariables>({
+        query: GQL.FindSceneIDsDocument,
         variables: { filter: opts.filter, scene_filter: opts.sceneFilter },
+        fetchPolicy: "no-cache",
       })
       .then((r) => r.data.findScenes.scenes.map((s) => s.id))
       .catch((e) => {
@@ -284,6 +310,8 @@ interface BucketSpec {
 export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
   const targetCount = opts.targetCount ?? 30;
   const exclude = new Set(opts.exclude ?? []);
+  // Session progress counts scenes shown, not the recently-played additions.
+  const viewedCount = exclude.size;
   const recycle = opts.recycle ?? false;
   const settings = loadAlgorithmSettings();
 
@@ -318,12 +346,14 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
   let toyActive = false;
   let newActive = false;
   let randomActive = false;
+  let finishActive = false;
   let strictPerformerIds: string[] = [];
   try {
     ccActive = localStorage.getItem("feed.filter.cc") === "1";
     toyActive = localStorage.getItem("feed.filter.toy") === "1";
     newActive = localStorage.getItem("feed.filter.new") === "1";
     randomActive = localStorage.getItem("feed.filter.random") === "1";
+    finishActive = localStorage.getItem("feed.filter.finish") === "1";
     const rawPerfs = localStorage.getItem("feed.filter.performers");
     const parsedPerfs = rawPerfs ? JSON.parse(rawPerfs) : [];
     if (Array.isArray(parsedPerfs)) {
@@ -405,7 +435,7 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
     ]);
     const span = rows > 0 ? rows : total;
     const pages = span > 0 ? Math.max(1, Math.ceil(span / pool)) : RANKED_PAGES;
-    const progress = total > 0 ? Math.min(1, exclude.size / total) : 0;
+    const progress = total > 0 ? Math.min(1, viewedCount / total) : 0;
     const page = Math.min(pages, 1 + Math.floor(progress * pages));
     const ids = await fetchBucketStrict({
       ...opts,
@@ -428,6 +458,7 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
   countWeight(settings.likedEnabled, settings.likedWeight);
   countWeight(settings.topWatchedEnabled, settings.topWatchedWeight);
   countWeight(settings.topOCountEnabled, settings.topOCountWeight);
+  countWeight(settings.unwatchedEnabled, settings.unwatchedWeight);
   countWeight(settings.watchedTagsEnabled, settings.watchedTagsWeight);
   countWeight(
     settings.favoredTagsEnabled && settings.favoredTagIds.length > 0,
@@ -453,82 +484,63 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
     return ids.filter((id) => !exclude.has(id)).slice(0, targetCount);
   }
 
-  // Recently-played exclude runs as its own query, not a per-bucket filter:
-  // GQL Int/Time filters don't compose with OR and NULL must stay eligible.
-  if (
-    !recycle &&
-    settings.excludeRecentlyPlayed &&
-    settings.excludeRecentlyPlayedDays > 0
-  ) {
-    const cutoff = new Date(
-      Date.now() - settings.excludeRecentlyPlayedDays * 86400_000
-    )
-      .toISOString()
-      .slice(0, 10);
-    const recent = await fetchBucket({
-      filter: { per_page: 1000, page: 1 },
-      sceneFilter: {
-        last_played_at: {
-          value: cutoff,
-          modifier: GQL.CriterionModifier.GreaterThan,
+  // FINISH: scenes with an earlier O or the hottest tag, shuffled. Only this
+  // session's scenes are held back; the viewed list would drain the pool.
+  // Two queries: stash drops the chip constraint when a nested group holds an OR.
+  if (finishActive) {
+    const all = { per_page: -1 };
+    const [proven, hottest] = await Promise.all([
+      fetchBucketStrict({
+        filter: all,
+        sceneFilter: {
+          o_counter: { value: 0, modifier: GQL.CriterionModifier.GreaterThan },
         },
-      },
-    });
-    for (const id of recent) exclude.add(id);
-    console.info(
-      "[feed] excluding",
-      recent.length,
-      "recently played (last",
-      settings.excludeRecentlyPlayedDays,
-      "d)"
-    );
+      }),
+      (async () => {
+        const tagId =
+          settings.hottestTagId || (await getHottestTagId(settings.hottestTagName));
+        if (!tagId) return [] as string[];
+        return fetchBucketStrict({
+          filter: all,
+          sceneFilter: {
+            tags: { value: [tagId], modifier: GQL.CriterionModifier.Includes },
+          },
+        });
+      })(),
+    ]);
+    const skip = opts.sessionExclude ?? exclude;
+    const ids = Array.from(new Set([...proven, ...hottest]));
+    const fresh = ids.filter((id) => !skip.has(id));
+    if (fresh.length) return shuffleInPlace(fresh).slice(0, targetCount);
+    // Pool used up: reshuffle it, holding back only the last few seen.
+    const lastSeen = new Set(Array.from(skip).slice(-FINISH_HOLD_BACK));
+    return shuffleInPlace(ids.filter((id) => !lastSeen.has(id))).slice(0, targetCount);
   }
 
-  // Skip-learning: exclude scenes carrying the most-dismissed tags. Entries
-  // decay on read so a tag cannot poison the queue forever.
-  const SKIPPED_TAGS_KEY = "feed.skips.tags";
-  const SKIP_TAG_TOP_N = 10;
-  const SKIP_TAG_MIN_COUNT = Math.max(1, settings.tagSkipMinCount);
-  type SkippedTagEntry = { count: number; lastAt: number };
-  let topSkipTagIds: string[] = [];
-  try {
-    const raw = settings.tagSkipEnabled
-      ? localStorage.getItem(SKIPPED_TAGS_KEY)
-      : null;
-    if (raw) {
-      const map = JSON.parse(raw) as Record<string, SkippedTagEntry>;
-      const entries = Object.entries(map)
-        .filter(([, e]) => e && e.count >= SKIP_TAG_MIN_COUNT)
-        .sort((a, b) => b[1].count - a[1].count)
-        .slice(0, SKIP_TAG_TOP_N)
-        .map(([id]) => id);
-      topSkipTagIds = entries;
-    }
-  } catch {
-    /* ignore */
-  }
-  if (!recycle && topSkipTagIds.length > 0) {
-    const skippy = await fetchBucket({
-      filter: { per_page: 1000, page: 1 },
-      sceneFilter: {
-        tags: {
-          value: topSkipTagIds,
-          modifier: GQL.CriterionModifier.Includes,
-        },
-      },
-    });
-    for (const id of skippy) exclude.add(id);
-    console.info(
-      "[feed] skip-learning excluded",
-      skippy.length,
-      "scenes carrying any of",
-      topSkipTagIds.length,
-      "high-skip tags"
-    );
-  }
+  // Recently-played exclude runs as its own query, not a per-bucket filter:
+  // GQL Int/Time filters don't compose with OR and NULL must stay eligible.
+  // It runs beside the buckets; the final filter applies it.
+  const recentPromise: Promise<string[]> =
+    !recycle && settings.excludeRecentlyPlayed && settings.excludeRecentlyPlayedDays > 0
+      ? fetchBucket({
+          filter: { per_page: 1000, page: 1 },
+          sceneFilter: {
+            last_played_at: {
+              value: new Date(Date.now() - settings.excludeRecentlyPlayedDays * DAY_MS)
+                .toISOString()
+                .slice(0, 10),
+              modifier: GQL.CriterionModifier.GreaterThan,
+            },
+          },
+        })
+      : Promise.resolve([]);
+  const addRecent = (recent: string[]) => {
+    for (const id of recent) exclude.add(id);
+  };
 
   // NEW replaces the buckets: just the matching scenes, shuffled.
   if (newActive) {
+    addRecent(await recentPromise);
     const ids = await fetchBucketStrict({
       filter: { per_page: -1, sort: seed },
       sceneFilter: {},
@@ -729,7 +741,7 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
 
   // Affinity. Profile recently watched scenes by performer, tag and title word,
   // then rank candidates by how much of that profile they hit. Rebuilt each time.
-  if (settings.affinityEnabled && settings.affinityWeight > 0) {
+  if (!opts.quick && settings.affinityEnabled && settings.affinityWeight > 0) {
     fetches.push(
       (async () => {
         const empty = {
@@ -905,7 +917,8 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
     );
   }
 
-  // Unwatched. Newest first so fresh additions surface, with the page rotated
+  // Unwatched. Never-played scenes older than a month gave 0 O in 525 first
+  // plays, so the bucket stays on recent arrivals. Newest first so fresh additions surface, with the page rotated
   // so it does not keep offering the same newest few. Both bounds at 0 means
   // play_duration is exactly 0, which is every scene never played.
   if (settings.unwatchedEnabled && settings.unwatchedWeight > 0) {
@@ -925,6 +938,13 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
                 value: min,
                 value2: max,
                 modifier: GQL.CriterionModifier.Between,
+              },
+              created_at: {
+                // Whole days, so the count cache key holds for a day.
+                value: new Date(
+                  Math.floor(Date.now() / DAY_MS - UNWATCHED_MAX_AGE_DAYS) * DAY_MS
+                ).toISOString(),
+                modifier: GQL.CriterionModifier.GreaterThan,
               },
             },
           },
@@ -1009,7 +1029,8 @@ export async function buildQueue(opts: BuildQueueOpts = {}): Promise<string[]> {
     );
   }
 
-  const settled = await Promise.all(fetches);
+  const [settled, recent] = await Promise.all([Promise.all(fetches), recentPromise]);
+  addRecent(recent);
   const buckets: BucketSpec[] = settled
     .filter((b): b is BucketSpec => b !== null && b.ids.length > 0)
     .map((b) => ({ ...b, ids: b.ids.filter((id) => !exclude.has(id)) }))
