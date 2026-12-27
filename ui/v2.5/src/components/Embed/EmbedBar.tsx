@@ -33,8 +33,10 @@ export const reportWatch = (msg: Record<string, unknown>) => {
     window.parent.postMessage({ stashhub: "o", scene, t: msg.t }, hostOrigin);
     return;
   }
-  if (msg.type !== "scene" && msg.type !== "state" && msg.type !== "tick") return;
-  if (!scene || (scene === lastNow.scene && Date.now() - lastNow.at < NOW_MS)) return;
+  // A seek, play or pause moves the position, so it skips the throttle.
+  const jump = msg.type === "seek" || msg.type === "play" || msg.type === "pause";
+  if (!jump && msg.type !== "scene" && msg.type !== "state" && msg.type !== "tick") return;
+  if (!scene || (!jump && scene === lastNow.scene && Date.now() - lastNow.at < NOW_MS)) return;
   lastNow = { scene, at: Date.now() };
   window.parent.postMessage({ stashhub: "now", scene, t: msg.t }, hostOrigin);
 };
@@ -76,6 +78,10 @@ if (EMBEDDED) {
     if (e.source !== window.parent) return;
     if (!hostOrigin) {
       hostOrigin = e.origin;
+      // The feed reported its first scene before the app said hello.
+      const item = document.querySelector<HTMLElement>(".feed-item[data-active]");
+      const scene = item?.dataset.sceneId;
+      if (scene) reportWatch({ type: "state", scene, t: item?.querySelector("video")?.currentTime ?? 0 });
       new MutationObserver(queueChips).observe(document.body,
         { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-pressed", "class"] });
       window.addEventListener("resize", queueChips);
